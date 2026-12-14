@@ -67,22 +67,27 @@ INSERT INTO editor_node_contents (
     node_id,
     game_external_id,
     content_kind,
-    data
+    data,
+    word_count
 ) VALUES (
     'ui-cover-1001',
     1001,
     'ui',
-    '{"data":{"bgImg":{"height":720,"width":1280,"name":"","url":"","id":"","x":0,"y":0,"h":720,"w":1280},"startBtn":{"nHeight":20,"nWidth":113,"h":20,"w":113,"nId":"","nName":"","nUrl":"","aHeight":0,"aWidth":0,"aName":"","aId":"","aUrl":"","hHeight":0,"hWidth":0,"hId":"","hName":"","hUrl":"","x":-474,"y":149},"loadBtn":{"nHeight":20,"nWidth":113,"h":20,"w":113,"nId":"","nName":"","nUrl":"","aHeight":0,"aWidth":0,"aName":"","aId":"","aUrl":"","hHeight":0,"hWidth":0,"hId":"","hName":"","hUrl":"","x":-475,"y":201},"optionBtn":{"nHeight":20,"nWidth":113,"h":20,"w":113,"nId":"","nName":"","nUrl":"","aHeight":0,"aWidth":0,"aName":"","aId":"","aUrl":"","hHeight":0,"hWidth":0,"hId":"","hName":"","hUrl":"","x":-475,"y":255},"music":{"url":"","id":"","name":"","loop":true,"volume":80,"disable":false}}}'
+    '{"data":{"bgImg":{"height":720,"width":1280,"name":"","url":"","id":"","x":0,"y":0,"h":720,"w":1280},"startBtn":{"nHeight":20,"nWidth":113,"h":20,"w":113,"nId":"","nName":"","nUrl":"","aHeight":0,"aWidth":0,"aName":"","aId":"","aUrl":"","hHeight":0,"hWidth":0,"hId":"","hName":"","hUrl":"","x":-474,"y":149},"loadBtn":{"nHeight":20,"nWidth":113,"h":20,"w":113,"nId":"","nName":"","nUrl":"","aHeight":0,"aWidth":0,"aName":"","aId":"","aUrl":"","hHeight":0,"hWidth":0,"hId":"","hName":"","hUrl":"","x":-475,"y":201},"optionBtn":{"nHeight":20,"nWidth":113,"h":20,"w":113,"nId":"","nName":"","nUrl":"","aHeight":0,"aWidth":0,"aName":"","aId":"","aUrl":"","hHeight":0,"hWidth":0,"hId":"","hName":"","hUrl":"","x":-475,"y":255},"music":{"url":"","id":"","name":"","loop":true,"volume":80,"disable":false}}}',
+    0
 ), (
     'code-1001',
     1001,
     'code',
-    '// 本地联调函数样本\nreturn true'
+    '// 本地联调函数样本\nreturn true',
+    0
 ), (
     'story-1001',
     1001,
     'story',
-    '// 本地联调剧情样本\nshowDialog(\"hello\")'
+    '// 本地联调剧情样本\nshowDialog(\"hello\")',
+    13
 )
 ON DUPLICATE KEY UPDATE
-    data = VALUES(data);
+    data = VALUES(data),
+    word_count = VALUES(word_count);

@@ -5,8 +5,8 @@
 ## 当前状态
 
 - 当前目标：先让 Go 服务在本地可启动，再逐步补齐 M1 接口。
-- 当前阶段：M1 已完成步骤 08，准备进入剧情写入与补齐只读查询。
-- 下一步：实现步骤 09 的剧情新建、保存、字数与删除，并补步骤 10、11 的只读接口。
+- 当前阶段：M1 已完成步骤 09，准备补步骤 10、11 的只读接口。
+- 下一步：实现步骤 10、11 的只读接口，然后进入步骤 12 本地联调验收。
 
 ## 已完成步骤
 
@@ -51,22 +51,16 @@
 
 ### 紧接下一步
 
-1. 进入步骤 09，开始接：
-   - `POST /story/create`
-   - `POST /story/editList`
-   - `POST /story/edit`
-   - `GET /story/words`
-   - `DELETE /story/del`
-2. 补步骤 10 的只读接口：
+1. 补步骤 10 的只读接口：
    - `GET /setting/query`
    - `GET /favor/queryList`
    - `GET /cheat/query`
    - `GET /i18n/query`
-3. 补步骤 11 的只读接口：
+2. 补步骤 11 的只读接口：
    - `GET /resource/query`
    - `GET /resource/getImageInfo`
    - `GET /commodity/queryList`
-4. 完成 09、10、11 后，把前端 `editor_server_url` 切到 Go，执行步骤 12 的本地联调验收
+3. 完成 10、11 后，把前端 `editor_server_url` 切到 Go，执行步骤 12 的本地联调验收
 
 ### 2026-12-14 3. 初始化数据库并验证服务可启动
 
@@ -179,12 +173,51 @@
   - 可以现在把前端接口暂时指向 Go 做“局部读接口联调”，用于看 Network 是否命中步骤 07、08 的接口
   - 不建议现在就做完整编辑器本地验收，因为步骤 12 依赖 09、10、11；首屏和编辑流程仍会缺少剧情写入、设置、多语言、素材与商品读取
 
+### 2026-12-14 8. 完成步骤 09 的剧情创建、保存、字数与删除
+
+- 对应实施步骤：09
+- 新增迁移：
+  - `server/migrations/0003_step09_story_write.sql`
+- 存储变更：
+  - `editor_node_contents` 增加 `word_count`
+  - 存储层新增：
+    - `CreateStoryNode`
+    - `SaveTreeDocument`
+    - `SaveStoryContent`
+    - `ListStoryWordCounts`
+    - `DeleteStoryContent`
+- 新增接口：
+  - `POST /story/create`
+  - `POST /story/editList`
+  - `POST /story/edit`
+  - `GET /story/words`
+  - `DELETE /story/del`
+- 契约要点：
+  - `story/create` 只吃 `gameId`，返回新剧情节点 ID
+  - `story/editList` 吃 `{ gameId, data }`，保存整棵剧情树 JSON
+  - `story/edit` 吃 `{ id, data, total }`，保存剧情原文和前端统计字数
+  - `story/words` 返回当前作品下按节点 ID 索引的字数字典
+  - `story/del` 只删正文，树结构仍由后续 `story/editList` 写回
+- 真实 HTTP 验证结果：
+  - `POST /story/create` 返回新 id：`a6c74ddc648a82e4`
+  - `POST /story/edit` 保存新剧情成功
+  - `GET /story/words?gameId=1001` 返回：
+    - `story-1001: 13`
+    - `a6c74ddc648a82e4: 14`
+  - `POST /story/editList` 保存含新剧情的树成功
+  - `GET /story/queryList?gameId=1001` 能读回新剧情节点
+  - `GET /story/query?id=a6c74ddc648a82e4` 能读回新剧情正文
+  - `DELETE /story/del?id=a6c74ddc648a82e4` 成功
+  - 删除后 `GET /story/query?id=a6c74ddc648a82e4` 返回空串
+- 当前判断：
+  - 步骤 09 已形成最小可闭环
+  - 现在离步骤 12 还差步骤 10、11；前端可以做更完整的局部联调，但仍不建议直接按“首个可用版本”标准签收
+
 ### 后续排期
 
-1. 步骤 09：剧情新建、保存、字数与删除
-2. 步骤 10：设置、收藏、防作弊条件与多语言读取
-3. 步骤 11：素材与商品读取
-4. 步骤 12：切前端到 Go，做首个可用版本联调
+1. 步骤 10：设置、收藏、防作弊条件与多语言读取
+2. 步骤 11：素材与商品读取
+3. 步骤 12：切前端到 Go，做首个可用版本联调
 
 ## 接手说明
 

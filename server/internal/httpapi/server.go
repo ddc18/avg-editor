@@ -21,8 +21,8 @@ type Server struct {
 
 // Envelope 对齐前端 axios 拦截器约定的统一响应外壳。
 type Envelope struct {
-	Success bool `json:"success"`          // 业务成功标记
-	Data    any  `json:"data,omitempty"`   // 业务负载
+	Success bool `json:"success"`           // 业务成功标记
+	Data    any  `json:"data,omitempty"`    // 业务负载
 	Message int  `json:"message,omitempty"` // 业务错误码
 }
 
@@ -48,6 +48,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /code/query", s.handleCodeQuery)
 	mux.HandleFunc("GET /story/query", s.handleStoryQuery)
 	mux.HandleFunc("GET /ui/batchQuery", s.handleUIBatchQuery)
+	mux.HandleFunc("POST /story/create", s.handleStoryCreate)
+	mux.HandleFunc("POST /story/editList", s.handleStoryEditList)
+	mux.HandleFunc("POST /story/edit", s.handleStoryEdit)
+	mux.HandleFunc("GET /story/words", s.handleStoryWords)
+	mux.HandleFunc("DELETE /story/del", s.handleStoryDelete)
 
 	return mux
 }

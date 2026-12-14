@@ -2,8 +2,11 @@ package mysql
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"strings"
 
 	"avg-editor-html/server/internal/storage"
@@ -70,7 +73,7 @@ LIMIT 1
 	err := s.db.QueryRowContext(ctx, query, gameID, userID).Scan(&authority)
 	if errors.Is(err, sql.ErrNoRows) {
 		return storage.TeamLogin{
-			Authority: 0,    // 非团队成员按单人作品处理
+			Authority: 0,     // 非团队成员按单人作品处理
 			Team:      false, // 避免前端误触发协作流程
 		}, nil
 	}
@@ -166,7 +169,7 @@ func (s *Store) ListUINodeContents(ctx context.Context, gameID string, ids []str
 	}
 
 	args := []any{gameID, storage.TreeKindUI} // 查询参数
-	queryBuilder := strings.Builder{}          // 动态拼接批量查询 SQL
+	queryBuilder := strings.Builder{}         // 动态拼接批量查询 SQL
 	queryBuilder.WriteString(`
 SELECT node_id, data
 FROM editor_node_contents
@@ -206,4 +209,123 @@ WHERE game_external_id = ? AND content_kind = ?
 	}
 
 	return result, nil
+}
+
+// CreateStoryNode 创建新的剧情节点并预留空正文。
+func (s *Store) CreateStoryNode(ctx context.Context, gameID string) (string, error) {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return "", err
+	}
+
+	nodeID, err := newNodeID()
+	if err != nil {
+		return "", err
+	}
+
+	const query = `
+INSERT INTO editor_node_contents (node_id, game_external_id, content_kind, data, word_count)
+VALUES (?, ?, ?, '', 0)
+`
+
+	if _, err := s.db.ExecContext(ctx, query, nodeID, gameID, storage.TreeKindStory); err != nil {
+		return "", err
+	}
+
+	return nodeID, nil
+}
+
+// SaveTreeDocument 覆盖保存指定作品和类型的目录 JSON。
+func (s *Store) SaveTreeDocument(ctx context.Context, gameID string, treeKind string, data string) error {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return err
+	}
+
+	const query = `
+INSERT INTO editor_tree_documents (game_external_id, tree_kind, data)
+VALUES (?, ?, ?)
+ON DUPLICATE KEY UPDATE
+	data = VALUES(data)
+`
+
+	_, err := s.db.ExecContext(ctx, query, gameID, treeKind, data)
+	return err
+}
+
+// SaveStoryContent 更新剧情正文和字数。
+func (s *Store) SaveStoryContent(ctx context.Context, nodeID string, data string, wordCount int) error {
+	const query = `
+UPDATE editor_node_contents
+SET data = ?, word_count = ?
+WHERE node_id = ? AND content_kind = ?
+`
+
+	result, err := s.db.ExecContext(ctx, query, data, wordCount, nodeID, storage.TreeKindStory)
+	if err != nil {
+		return err
+	}
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rowsAffected == 0 {
+		return fmt.Errorf("story node %s not found", nodeID)
+	}
+
+	return nil
+}
+
+// ListStoryWordCounts 返回指定作品下全部剧情字数字典。
+func (s *Store) ListStoryWordCounts(ctx context.Context, gameID string) (map[string]int, error) {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return nil, err
+	}
+
+	const query = `
+SELECT node_id, word_count
+FROM editor_node_contents
+WHERE game_external_id = ? AND content_kind = ?
+ORDER BY node_id ASC
+`
+
+	rows, err := s.db.QueryContext(ctx, query, gameID, storage.TreeKindStory)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	result := make(map[string]int) // 剧情字数字典
+	for rows.Next() {
+		var nodeID string // 节点 ID
+		var wordCount int // 当前节点字数
+		if err := rows.Scan(&nodeID, &wordCount); err != nil {
+			return nil, err
+		}
+		result[nodeID] = wordCount
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return result, nil
+}
+
+// DeleteStoryContent 删除指定剧情节点正文。
+func (s *Store) DeleteStoryContent(ctx context.Context, nodeID string) error {
+	const query = `
+DELETE FROM editor_node_contents
+WHERE node_id = ? AND content_kind = ?
+`
+
+	_, err := s.db.ExecContext(ctx, query, nodeID, storage.TreeKindStory)
+	return err
+}
+
+// newNodeID 生成用于剧情节点的随机字符串 ID。
+func newNodeID() (string, error) {
+	bytes := make([]byte, 8) // 16 位十六进制足够支撑本地联调
+	if _, err := rand.Read(bytes); err != nil {
+		return "", fmt.Errorf("generate node id failed: %w", err)
+	}
+
+	return hex.EncodeToString(bytes), nil
 }

@@ -306,6 +306,129 @@ func TestUIBatchQueryReturnsObject(t *testing.T) {
 	}
 }
 
+// TestStoryCreateReturnsNewID 验证剧情创建返回新的节点 ID。
+func TestStoryCreateReturnsNewID(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	body := bytes.NewBufferString(`{"gameId":"1001"}`)
+	req := httptest.NewRequest(http.MethodPost, "/story/create", body)
+	req.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+
+	server.Handler().ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("unexpected status code: got %d want %d", recorder.Code, http.StatusOK)
+	}
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, recorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var nodeID string // 新创建的剧情节点 ID
+	mustDecodeJSON(t, envelope.Data, &nodeID)
+	if nodeID != "2001" {
+		t.Fatalf("unexpected node id: got %q want %q", nodeID, "2001")
+	}
+}
+
+// TestStoryEditAndWords 验证剧情正文保存后，字数查询能读到新值。
+func TestStoryEditAndWords(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	editBody := bytes.NewBufferString(`{"id":"story-1001","data":"// updated story","total":21}`)
+	editReq := httptest.NewRequest(http.MethodPost, "/story/edit", editBody)
+	editReq.Header.Set("Content-Type", "application/json")
+	editRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(editRecorder, editReq)
+
+	if editRecorder.Code != http.StatusOK {
+		t.Fatalf("unexpected edit status code: got %d want %d", editRecorder.Code, http.StatusOK)
+	}
+
+	wordsReq := httptest.NewRequest(http.MethodGet, "/story/words?gameId=1001", nil)
+	wordsRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(wordsRecorder, wordsReq)
+
+	if wordsRecorder.Code != http.StatusOK {
+		t.Fatalf("unexpected words status code: got %d want %d", wordsRecorder.Code, http.StatusOK)
+	}
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, wordsRecorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var wordMap map[string]int // 剧情字数字典
+	mustDecodeJSON(t, envelope.Data, &wordMap)
+	if wordMap["story-1001"] != 21 {
+		t.Fatalf("unexpected story words: got %d want %d", wordMap["story-1001"], 21)
+	}
+}
+
+// TestStoryEditListPersistsTree 验证剧情树保存后，查询能读到新树结构。
+func TestStoryEditListPersistsTree(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	body := bytes.NewBufferString(`{"gameId":"1001","data":"[{\"key\":\"0-0\",\"title\":\"剧情\",\"children\":[{\"key\":\"story-1002\",\"title\":\"剧情2\"}]}]"}`)
+	req := httptest.NewRequest(http.MethodPost, "/story/editList", body)
+	req.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("unexpected status code: got %d want %d", recorder.Code, http.StatusOK)
+	}
+
+	queryReq := httptest.NewRequest(http.MethodGet, "/story/queryList?gameId=1001", nil)
+	queryRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(queryRecorder, queryReq)
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, queryRecorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var dataString string // 被二次包装的 JSON 文本
+	mustDecodeJSON(t, envelope.Data, &dataString)
+	if !bytes.Contains([]byte(dataString), []byte(`"story-1002"`)) {
+		t.Fatalf("expected updated story tree, got %s", dataString)
+	}
+}
+
+// TestStoryDeleteRemovesContent 验证删除剧情正文后，查询返回空串。
+func TestStoryDeleteRemovesContent(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	deleteReq := httptest.NewRequest(http.MethodDelete, "/story/del?id=story-1001", nil)
+	deleteRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(deleteRecorder, deleteReq)
+
+	if deleteRecorder.Code != http.StatusOK {
+		t.Fatalf("unexpected delete status code: got %d want %d", deleteRecorder.Code, http.StatusOK)
+	}
+
+	queryReq := httptest.NewRequest(http.MethodGet, "/story/query?id=story-1001", nil)
+	queryRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(queryRecorder, queryReq)
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, queryRecorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var storyText string // 删除后的剧情正文
+	mustDecodeJSON(t, envelope.Data, &storyText)
+	if storyText != "" {
+		t.Fatalf("expected empty story content after delete, got %q", storyText)
+	}
+}
+
 // newTestServer 构造一份只服务当前 3 个接口的测试实例。
 func newTestServer() *Server {
 	store := memory.NewStore(memory.Seed{
@@ -313,8 +436,8 @@ func newTestServer() *Server {
 			"1001": {
 				ID:                  1001,         // 作品外部 ID
 				Resolution:          "horizontal", // 默认横屏样本
-				GameName:            "演示作品 A",   // 简体标题
-				GameTraditionalName: "演示作品 A",   // 繁体标题
+				GameName:            "演示作品 A",     // 简体标题
+				GameTraditionalName: "演示作品 A",     // 繁体标题
 				GameEnglishName:     "Demo A",     // 英文标题
 				GameLang:            "zh-CN",      // 默认语言
 			},
@@ -322,7 +445,7 @@ func newTestServer() *Server {
 		TeamLogins: map[string]map[string]storage.TeamLogin{
 			"1001": {
 				"user-editor": {
-					Authority: 2,   // 可编辑成员
+					Authority: 2,    // 可编辑成员
 					Team:      true, // 团队成员会继续走协作初始化
 				},
 			},
@@ -356,9 +479,10 @@ func newTestServer() *Server {
 				Data:   "// demo code\nreturn true",
 			},
 			"story-1001": {
-				GameID: "1001", // 所属作品
-				Kind:   storage.TreeKindStory,
-				Data:   "// demo story\nshowDialog(\"hello\")",
+				GameID:    "1001", // 所属作品
+				Kind:      storage.TreeKindStory,
+				Data:      "// demo story\nshowDialog(\"hello\")",
+				WordCount: 13,
 			},
 		},
 	})

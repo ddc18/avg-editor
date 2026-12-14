@@ -18,6 +18,21 @@ type teamUnlockRequest struct {
 	Topic  string `json:"topic"`  // 当前解锁主题，如 var、array、commodity
 }
 
+type storyCreateRequest struct {
+	GameID string `json:"gameId"` // 前端 POST body 中的作品 ID
+}
+
+type treeEditRequest struct {
+	GameID string `json:"gameId"` // 前端 POST body 中的作品 ID
+	Data   string `json:"data"`   // 前端提交的整棵树 JSON
+}
+
+type storyEditRequest struct {
+	ID    string `json:"id"`    // 当前剧情节点 ID
+	Data  string `json:"data"`  // 当前剧情脚本原文
+	Total int    `json:"total"` // 前端统计出的剧情字数
+}
+
 // handleUIQueryList 返回 UI 目录树 JSON 文本。
 func (s *Server) handleUIQueryList(w http.ResponseWriter, r *http.Request) {
 	s.handleTreeQueryList(w, r, storage.TreeKindUI)
@@ -154,6 +169,110 @@ func (s *Server) handleUIBatchQuery(w http.ResponseWriter, r *http.Request) {
 	writeSuccess(w, data)
 }
 
+// handleStoryCreate 创建新的剧情节点并返回新 ID。
+func (s *Server) handleStoryCreate(w http.ResponseWriter, r *http.Request) {
+	var req storyCreateRequest // 请求体中的最小字段集合
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid json body", http.StatusBadRequest)
+		return
+	}
+
+	req.GameID = strings.TrimSpace(req.GameID)
+	if req.GameID == "" {
+		http.Error(w, "missing gameId", http.StatusBadRequest)
+		return
+	}
+
+	nodeID, err := s.store.CreateStoryNode(r.Context(), req.GameID)
+	if mapStoreError(w, err, s.logger) {
+		return
+	}
+
+	writeSuccess(w, nodeID)
+}
+
+// handleStoryEditList 保存整棵剧情树 JSON。
+func (s *Server) handleStoryEditList(w http.ResponseWriter, r *http.Request) {
+	var req treeEditRequest // 请求体中的最小字段集合
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid json body", http.StatusBadRequest)
+		return
+	}
+
+	req.GameID = strings.TrimSpace(req.GameID)
+	if req.GameID == "" {
+		http.Error(w, "missing gameId", http.StatusBadRequest)
+		return
+	}
+
+	if err := s.store.SaveTreeDocument(r.Context(), req.GameID, storage.TreeKindStory, req.Data); mapStoreError(w, err, s.logger) {
+		return
+	}
+
+	writeSuccess(w, true)
+}
+
+// handleStoryEdit 保存单个剧情正文和字数。
+func (s *Server) handleStoryEdit(w http.ResponseWriter, r *http.Request) {
+	var req storyEditRequest // 请求体中的最小字段集合
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid json body", http.StatusBadRequest)
+		return
+	}
+
+	req.ID = strings.TrimSpace(req.ID)
+	if req.ID == "" {
+		http.Error(w, "missing id", http.StatusBadRequest)
+		return
+	}
+
+	if req.Total < 0 {
+		http.Error(w, "invalid total", http.StatusBadRequest)
+		return
+	}
+
+	if err := s.store.SaveStoryContent(r.Context(), req.ID, req.Data, req.Total); err != nil {
+		s.logger.Printf("save story content failed: %v", err)
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		return
+	}
+
+	writeSuccess(w, true)
+}
+
+// handleStoryWords 返回指定作品下全部剧情字数字典。
+func (s *Server) handleStoryWords(w http.ResponseWriter, r *http.Request) {
+	gameID := strings.TrimSpace(r.URL.Query().Get("gameId")) // 前端通过 query 传 gameId
+	if gameID == "" {
+		http.Error(w, "missing gameId", http.StatusBadRequest)
+		return
+	}
+
+	data, err := s.store.ListStoryWordCounts(r.Context(), gameID)
+	if mapStoreError(w, err, s.logger) {
+		return
+	}
+
+	writeSuccess(w, data)
+}
+
+// handleStoryDelete 删除单个剧情节点正文。
+func (s *Server) handleStoryDelete(w http.ResponseWriter, r *http.Request) {
+	nodeID := strings.TrimSpace(r.URL.Query().Get("id")) // 删除接口只透传节点 ID
+	if nodeID == "" {
+		http.Error(w, "missing id", http.StatusBadRequest)
+		return
+	}
+
+	if err := s.store.DeleteStoryContent(r.Context(), nodeID); err != nil {
+		s.logger.Printf("delete story content failed: %v", err)
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		return
+	}
+
+	writeSuccess(w, true)
+}
+
 // handleTreeQueryList 统一返回目录树 JSON 文本。
 func (s *Server) handleTreeQueryList(w http.ResponseWriter, r *http.Request, treeKind string) {
 	gameID := strings.TrimSpace(r.URL.Query().Get("gameId")) // 前端通过 query 传 gameId
@@ -198,7 +317,7 @@ func parseIDs(raw string) []string {
 		return nil
 	}
 
-	parts := strings.Split(raw, ",") // 当前前端用逗号拼接 ids
+	parts := strings.Split(raw, ",")     // 当前前端用逗号拼接 ids
 	ids := make([]string, 0, len(parts)) // 过滤空项后的 ids
 	for _, item := range parts {
 		id := strings.TrimSpace(item) // 去掉多余空白
