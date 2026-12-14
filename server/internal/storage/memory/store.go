@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"sync/atomic"
@@ -16,6 +17,7 @@ type Store struct {
 	fonts      []storage.Font                          // 首屏字体列表
 	trees      map[string]map[string]string            // 按作品和树类型索引的目录 JSON
 	contents   map[string]SeedContent                  // 按节点 ID 索引的详情内容
+	documents  map[string]map[string]string            // 按作品和文档类型索引的作品级文档
 	nextNodeID uint64                                  // 自增的剧情节点 ID 游标
 }
 
@@ -26,6 +28,7 @@ type Seed struct {
 	Fonts      []storage.Font                          // 字体样本
 	Trees      map[string]map[string]string            // 树结构样本
 	Contents   map[string]SeedContent                  // 节点详情样本
+	Documents  map[string]map[string]string            // 作品级文档样本
 }
 
 // SeedContent 表示一个节点详情在内存中的固定样本。
@@ -44,6 +47,7 @@ func NewStore(seed Seed) *Store {
 		fonts:      seed.Fonts,
 		trees:      seed.Trees,
 		contents:   seed.Contents,
+		documents:  seed.Documents,
 		nextNodeID: 2000,
 	}
 }
@@ -195,4 +199,38 @@ func (s *Store) DeleteStoryContent(_ context.Context, nodeID string) error {
 		delete(s.contents, nodeID) // 当前阶段只删正文，不改树结构
 	}
 	return nil
+}
+
+// GetGameDocument 返回指定作品下的作品级文档字符串。
+func (s *Store) GetGameDocument(ctx context.Context, gameID string, documentKind string) (string, error) {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return "", err
+	}
+
+	if documentByKind, ok := s.documents[gameID]; ok {
+		if data, found := documentByKind[documentKind]; found {
+			return data, nil
+		}
+	}
+
+	return "", nil
+}
+
+// ListFavorItems 返回指定作品下的常用组件列表。
+func (s *Store) ListFavorItems(ctx context.Context, gameID string) ([]string, error) {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return nil, err
+	}
+
+	if documentByKind, ok := s.documents[gameID]; ok {
+		if data, found := documentByKind[storage.DocumentKindFavor]; found && data != "" {
+			items := make([]string, 0) // 常用组件数组
+			if err := json.Unmarshal([]byte(data), &items); err != nil {
+				return nil, err
+			}
+			return items, nil
+		}
+	}
+
+	return []string{}, nil
 }

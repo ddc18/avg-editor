@@ -91,3 +91,27 @@ INSERT INTO editor_node_contents (
 ON DUPLICATE KEY UPDATE
     data = VALUES(data),
     word_count = VALUES(word_count);
+
+INSERT INTO editor_game_documents (
+    game_external_id,
+    document_kind,
+    data
+) VALUES (
+    1001,
+    'setting',
+    '{"data":{"option":{"show_name":true},"btn":{"showHistoryBtn":true}},"menuSetData":{"gameMenu":{},"platformMenu":{}},"videoSetData":{"common":{"duration":1000,"autoHideSeconds":3000}},"preferenceData":{},"cursorData":{"pageChange":{},"waitClick":{}}}'
+), (
+    1001,
+    'favor',
+    '["InsertPlot$as_display","InsertPlot$as_jump"]'
+), (
+    1001,
+    'cheat',
+    '[{"id":"cheat-1001","name":"默认防作弊","condition":"player.gold > 100"}]'
+), (
+    1001,
+    'i18n',
+    '[{"key":"i18n-1001","id":"text1","zh-CN":"你好","zh-TW":"你好","en-US":"Hello","ja-JP":"こんにちは","ko-KR":"안녕하세요"}]'
+)
+ON DUPLICATE KEY UPDATE
+    data = VALUES(data);

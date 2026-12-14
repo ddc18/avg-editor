@@ -14,6 +14,11 @@ const (
 	TreeKindUI    = "ui"    // UI 目录树
 	TreeKindCode  = "code"  // 函数目录树
 	TreeKindStory = "story" // 剧情目录树
+
+	DocumentKindSetting = "setting" // 作品设置文档
+	DocumentKindFavor   = "favor"   // 常用组件列表
+	DocumentKindCheat   = "cheat"   // 防作弊条件列表
+	DocumentKindI18n    = "i18n"    // 多语言文档
 )
 
 // GameInfo 对应编辑器首屏读取的作品基础信息。
@@ -51,4 +56,6 @@ type BootstrapStore interface {
 	SaveStoryContent(ctx context.Context, nodeID string, data string, wordCount int) error
 	ListStoryWordCounts(ctx context.Context, gameID string) (map[string]int, error)
 	DeleteStoryContent(ctx context.Context, nodeID string) error
+	GetGameDocument(ctx context.Context, gameID string, documentKind string) (string, error)
+	ListFavorItems(ctx context.Context, gameID string) ([]string, error)
 }

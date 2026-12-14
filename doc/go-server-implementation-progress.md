@@ -5,8 +5,8 @@
 ## 当前状态
 
 - 当前目标：先让 Go 服务在本地可启动，再逐步补齐 M1 接口。
-- 当前阶段：M1 已完成步骤 09，准备补步骤 10、11 的只读接口。
-- 下一步：实现步骤 10、11 的只读接口，然后进入步骤 12 本地联调验收。
+- 当前阶段：M1 已完成步骤 10，准备补步骤 11 的素材与商品只读接口。
+- 下一步：实现步骤 11，然后进入步骤 12 本地联调验收。
 
 ## 已完成步骤
 
@@ -51,16 +51,11 @@
 
 ### 紧接下一步
 
-1. 补步骤 10 的只读接口：
-   - `GET /setting/query`
-   - `GET /favor/queryList`
-   - `GET /cheat/query`
-   - `GET /i18n/query`
-2. 补步骤 11 的只读接口：
+1. 补步骤 11 的只读接口：
    - `GET /resource/query`
    - `GET /resource/getImageInfo`
    - `GET /commodity/queryList`
-3. 完成 10、11 后，把前端 `editor_server_url` 切到 Go，执行步骤 12 的本地联调验收
+2. 完成 11 后，把前端 `editor_server_url` 切到 Go，执行步骤 12 的本地联调验收
 
 ### 2026-12-14 3. 初始化数据库并验证服务可启动
 
@@ -213,11 +208,44 @@
   - 步骤 09 已形成最小可闭环
   - 现在离步骤 12 还差步骤 10、11；前端可以做更完整的局部联调，但仍不建议直接按“首个可用版本”标准签收
 
+### 2026-12-14 9. 完成步骤 10 的设置、收藏、防作弊条件与多语言读取
+
+- 对应实施步骤：10
+- 新增迁移：
+  - `server/migrations/0004_step10_game_documents.sql`
+- 存储变更：
+  - 新增 `editor_game_documents`，按作品保存作品级文档
+  - 存储层新增：
+    - `GetGameDocument`
+    - `ListFavorItems`
+- 新增接口：
+  - `GET /setting/query`
+  - `GET /favor/queryList`
+  - `GET /cheat/query`
+  - `GET /i18n/query`
+- 契约要点：
+  - `setting/query` 的 `data` 为 JSON 字符串
+  - `favor/queryList` 的 `data` 为原生字符串数组
+  - `cheat/query` 的 `data` 为 JSON 字符串
+  - `i18n/query` 的 `data` 为 JSON 字符串
+- 种子数据：
+  - `setting`：最小设置文档，包含 `data/menuSetData/videoSetData/preferenceData/cursorData`
+  - `favor`：两个常用组件名
+  - `cheat`：一条默认防作弊条件
+  - `i18n`：一条五语种文案
+- 真实 HTTP 验证结果：
+  - `GET /setting/query?gameId=1001` 成功返回可 `JSON.parse` 的设置文档
+  - `GET /favor/queryList?gameId=1001` 成功返回 `["InsertPlot$as_display","InsertPlot$as_jump"]`
+  - `GET /cheat/query?gameId=1001` 成功返回防作弊条件字符串
+  - `GET /i18n/query?gameId=1001` 成功返回多语言文档字符串
+- 当前判断：
+  - 现在只剩步骤 11，做完就可以按步骤 12 切前端到 Go 做完整联调
+  - 如果现在切前端做局部联调，会比步骤 09 之前更完整，但素材和商品相关入口仍会缺失
+
 ### 后续排期
 
-1. 步骤 10：设置、收藏、防作弊条件与多语言读取
-2. 步骤 11：素材与商品读取
-3. 步骤 12：切前端到 Go，做首个可用版本联调
+1. 步骤 11：素材与商品读取
+2. 步骤 12：切前端到 Go，做首个可用版本联调
 
 ## 接手说明
 

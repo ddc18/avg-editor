@@ -306,6 +306,119 @@ func TestUIBatchQueryReturnsObject(t *testing.T) {
 	}
 }
 
+// TestSettingQueryReturnsJSONString 验证作品设置按 JSON 字符串返回。
+func TestSettingQueryReturnsJSONString(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	req := httptest.NewRequest(http.MethodGet, "/setting/query?gameId=1001", nil)
+	recorder := httptest.NewRecorder()
+
+	server.Handler().ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("unexpected status code: got %d want %d", recorder.Code, http.StatusOK)
+	}
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, recorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var dataString string // 被二次包装的 JSON 文本
+	mustDecodeJSON(t, envelope.Data, &dataString)
+
+	var raw map[string]any // 设置文档对象
+	mustDecodeJSON(t, []byte(dataString), &raw)
+	if raw["data"] == nil {
+		t.Fatalf("expected setting payload to contain data field")
+	}
+}
+
+// TestFavorQueryListReturnsArray 验证常用组件列表直接返回数组。
+func TestFavorQueryListReturnsArray(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	req := httptest.NewRequest(http.MethodGet, "/favor/queryList?gameId=1001", nil)
+	recorder := httptest.NewRecorder()
+
+	server.Handler().ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("unexpected status code: got %d want %d", recorder.Code, http.StatusOK)
+	}
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, recorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var data []string // 常用组件数组
+	mustDecodeJSON(t, envelope.Data, &data)
+	if len(data) != 2 || data[0] != "InsertPlot$as_display" {
+		t.Fatalf("unexpected favor payload: %#v", data)
+	}
+}
+
+// TestCheatQueryReturnsJSONString 验证防作弊条件按 JSON 字符串返回。
+func TestCheatQueryReturnsJSONString(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	req := httptest.NewRequest(http.MethodGet, "/cheat/query?gameId=1001", nil)
+	recorder := httptest.NewRecorder()
+
+	server.Handler().ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("unexpected status code: got %d want %d", recorder.Code, http.StatusOK)
+	}
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, recorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var dataString string // 被二次包装的 JSON 文本
+	mustDecodeJSON(t, envelope.Data, &dataString)
+
+	var raw []map[string]any // 防作弊条件数组
+	mustDecodeJSON(t, []byte(dataString), &raw)
+	if len(raw) != 1 || raw[0]["name"] != "默认防作弊" {
+		t.Fatalf("unexpected cheat payload: %s", dataString)
+	}
+}
+
+// TestI18nQueryReturnsJSONString 验证多语言文档按 JSON 字符串返回。
+func TestI18nQueryReturnsJSONString(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	req := httptest.NewRequest(http.MethodGet, "/i18n/query?gameId=1001", nil)
+	recorder := httptest.NewRecorder()
+
+	server.Handler().ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("unexpected status code: got %d want %d", recorder.Code, http.StatusOK)
+	}
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, recorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var dataString string // 被二次包装的 JSON 文本
+	mustDecodeJSON(t, envelope.Data, &dataString)
+
+	var raw []map[string]any // 多语言数组
+	mustDecodeJSON(t, []byte(dataString), &raw)
+	if len(raw) != 1 || raw[0]["id"] != "text1" {
+		t.Fatalf("unexpected i18n payload: %s", dataString)
+	}
+}
+
 // TestStoryCreateReturnsNewID 验证剧情创建返回新的节点 ID。
 func TestStoryCreateReturnsNewID(t *testing.T) {
 	server := newTestServer() // 使用固定样本构造测试服务
@@ -483,6 +596,14 @@ func newTestServer() *Server {
 				Kind:      storage.TreeKindStory,
 				Data:      "// demo story\nshowDialog(\"hello\")",
 				WordCount: 13,
+			},
+		},
+		Documents: map[string]map[string]string{
+			"1001": {
+				storage.DocumentKindSetting: `{"data":{"option":{"show_name":true},"btn":{"showHistoryBtn":true}},"menuSetData":{"gameMenu":{},"platformMenu":{}},"videoSetData":{"common":{"duration":1000,"autoHideSeconds":3000}},"preferenceData":{},"cursorData":{"pageChange":{},"waitClick":{}}}`,
+				storage.DocumentKindFavor:   `["InsertPlot$as_display","InsertPlot$as_jump"]`,
+				storage.DocumentKindCheat:   `[{"id":"cheat-1001","name":"默认防作弊","condition":"player.gold > 100"}]`,
+				storage.DocumentKindI18n:    `[{"key":"i18n-1001","id":"text1","zh-CN":"你好","zh-TW":"你好","en-US":"Hello","ja-JP":"こんにちは","ko-KR":"안녕하세요"}]`,
 			},
 		},
 	})

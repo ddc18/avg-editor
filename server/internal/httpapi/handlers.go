@@ -169,6 +169,37 @@ func (s *Server) handleUIBatchQuery(w http.ResponseWriter, r *http.Request) {
 	writeSuccess(w, data)
 }
 
+// handleSettingQuery 返回作品设置 JSON 文本。
+func (s *Server) handleSettingQuery(w http.ResponseWriter, r *http.Request) {
+	s.handleGameDocumentQuery(w, r, storage.DocumentKindSetting)
+}
+
+// handleFavorQueryList 返回常用组件列表数组。
+func (s *Server) handleFavorQueryList(w http.ResponseWriter, r *http.Request) {
+	gameID := strings.TrimSpace(r.URL.Query().Get("gameId")) // 前端通过 query 传 gameId
+	if gameID == "" {
+		http.Error(w, "missing gameId", http.StatusBadRequest)
+		return
+	}
+
+	data, err := s.store.ListFavorItems(r.Context(), gameID)
+	if mapStoreError(w, err, s.logger) {
+		return
+	}
+
+	writeSuccess(w, data)
+}
+
+// handleCheatQuery 返回防作弊条件 JSON 文本。
+func (s *Server) handleCheatQuery(w http.ResponseWriter, r *http.Request) {
+	s.handleGameDocumentQuery(w, r, storage.DocumentKindCheat)
+}
+
+// handleI18nQuery 返回多语言文档 JSON 文本。
+func (s *Server) handleI18nQuery(w http.ResponseWriter, r *http.Request) {
+	s.handleGameDocumentQuery(w, r, storage.DocumentKindI18n)
+}
+
 // handleStoryCreate 创建新的剧情节点并返回新 ID。
 func (s *Server) handleStoryCreate(w http.ResponseWriter, r *http.Request) {
 	var req storyCreateRequest // 请求体中的最小字段集合
@@ -304,6 +335,22 @@ func (s *Server) handleNodeQuery(w http.ResponseWriter, r *http.Request, content
 	}
 	if !found {
 		writeSuccess(w, missingValue)
+		return
+	}
+
+	writeSuccess(w, data)
+}
+
+// handleGameDocumentQuery 统一返回作品级文档字符串。
+func (s *Server) handleGameDocumentQuery(w http.ResponseWriter, r *http.Request, documentKind string) {
+	gameID := strings.TrimSpace(r.URL.Query().Get("gameId")) // 前端通过 query 传 gameId
+	if gameID == "" {
+		http.Error(w, "missing gameId", http.StatusBadRequest)
+		return
+	}
+
+	data, err := s.store.GetGameDocument(r.Context(), gameID, documentKind)
+	if mapStoreError(w, err, s.logger) {
 		return
 	}
 

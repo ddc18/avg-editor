@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -318,6 +319,49 @@ WHERE node_id = ? AND content_kind = ?
 
 	_, err := s.db.ExecContext(ctx, query, nodeID, storage.TreeKindStory)
 	return err
+}
+
+// GetGameDocument 查询指定作品下的作品级文档字符串。
+func (s *Store) GetGameDocument(ctx context.Context, gameID string, documentKind string) (string, error) {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return "", err
+	}
+
+	const query = `
+SELECT data
+FROM editor_game_documents
+WHERE game_external_id = ? AND document_kind = ?
+LIMIT 1
+`
+
+	var data string // 作品级文档内容
+	err := s.db.QueryRowContext(ctx, query, gameID, documentKind).Scan(&data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+
+	return data, nil
+}
+
+// ListFavorItems 返回指定作品下的常用组件列表。
+func (s *Store) ListFavorItems(ctx context.Context, gameID string) ([]string, error) {
+	data, err := s.GetGameDocument(ctx, gameID, storage.DocumentKindFavor)
+	if err != nil {
+		return nil, err
+	}
+	if data == "" {
+		return []string{}, nil
+	}
+
+	items := make([]string, 0) // 常用组件数组
+	if err := json.Unmarshal([]byte(data), &items); err != nil {
+		return nil, err
+	}
+
+	return items, nil
 }
 
 // newNodeID 生成用于剧情节点的随机字符串 ID。
