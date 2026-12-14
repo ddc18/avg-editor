@@ -1,0 +1,86 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"errors"
+	"log"
+	"net/http"
+
+	"avg-editor-html/server/internal/storage"
+)
+
+const (
+	messageNotOwner = 1006 // 前端已消费的“非作品所有者”业务码
+)
+
+// Server 聚合首批接口所需的最小依赖。
+type Server struct {
+	store  storage.BootstrapStore // 数据读取入口
+	logger *log.Logger            // 诊断日志
+}
+
+// Envelope 对齐前端 axios 拦截器约定的统一响应外壳。
+type Envelope struct {
+	Success bool `json:"success"`          // 业务成功标记
+	Data    any  `json:"data,omitempty"`   // 业务负载
+	Message int  `json:"message,omitempty"` // 业务错误码
+}
+
+// New 创建一个最小 API Server。
+func New(store storage.BootstrapStore, logger *log.Logger) *Server {
+	return &Server{
+		store:  store,
+		logger: logger,
+	}
+}
+
+// Handler 返回注册完成的 HTTP 路由。
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /game/getInfo", s.handleGameGetInfo)
+	mux.HandleFunc("POST /team/login", s.handleTeamLogin)
+	mux.HandleFunc("GET /font/queryList", s.handleFontQueryList)
+
+	return mux
+}
+
+// writeSuccess 输出成功外壳。
+func writeSuccess(w http.ResponseWriter, data any) {
+	writeJSON(w, http.StatusOK, Envelope{
+		Success: true, // 前端成功分支依赖此字段
+		Data:    data,
+	})
+}
+
+// writeBusinessError 输出前端可识别的业务错误。
+func writeBusinessError(w http.ResponseWriter, message int) {
+	writeJSON(w, http.StatusOK, Envelope{
+		Success: false, // 保持与现有拦截器约定一致
+		Message: message,
+	})
+}
+
+// writeJSON 统一写出 JSON 响应。
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+
+	if err := json.NewEncoder(w).Encode(payload); err != nil {
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+	}
+}
+
+// mapStoreError 将仓储层错误折叠为当前阶段可识别的业务响应。
+func mapStoreError(w http.ResponseWriter, err error, logger *log.Logger) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, storage.ErrGameNotFound) {
+		writeBusinessError(w, messageNotOwner)
+		return true
+	}
+
+	logger.Printf("internal server error: %v", err)
+	http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+	return true
+}
