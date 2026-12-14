@@ -5,8 +5,8 @@
 ## 当前状态
 
 - 当前目标：先让 Go 服务在本地可启动，再逐步补齐 M1 接口。
-- 当前阶段：M1 已完成步骤 10，准备补步骤 11 的素材与商品只读接口。
-- 下一步：实现步骤 11，然后进入步骤 12 本地联调验收。
+- 当前阶段：M1 已完成步骤 11，可以进入步骤 12 切前端做本地联调验收。
+- 下一步：将前端 `editor_server_url` 指向 Go，本地执行步骤 12 的首个可用版本联调。
 
 ## 已完成步骤
 
@@ -51,11 +51,11 @@
 
 ### 紧接下一步
 
-1. 补步骤 11 的只读接口：
-   - `GET /resource/query`
-   - `GET /resource/getImageInfo`
-   - `GET /commodity/queryList`
-2. 完成 11 后，把前端 `editor_server_url` 切到 Go，执行步骤 12 的本地联调验收
+1. 把前端 `editor_server_url` 切到 Go
+2. 执行步骤 12 的本地联调验收：
+   - 打开作品首屏
+   - 新建剧情并保存
+   - 重启 Go 后刷新页面继续编辑
 
 ### 2026-12-14 3. 初始化数据库并验证服务可启动
 
@@ -242,10 +242,49 @@
   - 现在只剩步骤 11，做完就可以按步骤 12 切前端到 Go 做完整联调
   - 如果现在切前端做局部联调，会比步骤 09 之前更完整，但素材和商品相关入口仍会缺失
 
+### 2026-12-14 10. 完成步骤 11 的素材与商品读取
+
+- 对应实施步骤：11
+- 新增迁移：
+  - `server/migrations/0005_step11_resource_goods.sql`
+- 存储变更：
+  - 新增 `editor_resources`，保存素材分组与资源条目
+  - 新增 `editor_commodities`，保存商品列表
+  - 存储层新增：
+    - `ListResourceGroups`
+    - `ListResourcesByIDs`
+    - `ListCommodities`
+- 新增接口：
+  - `GET /resource/query`
+  - `GET /resource/getImageInfo`
+  - `GET /commodity/queryList`
+- 契约要点：
+  - `resource/query` 的 `data` 为 JSON 字符串，内容是分组数组
+  - `resource/getImageInfo` 的 `data` 为 JSON 字符串，内容是资源对象数组
+  - `commodity/queryList` 的 `data` 为 JSON 字符串，内容是商品数组
+  - 商品中的 `effect` 字段保持字符串，前端会再 `JSON.parse`
+  - `resource/getImageInfo` 兼容普通资源 id 和 `spineId`
+- 种子数据：
+  - 资源：
+    - 背景图 1 条
+    - 立绘 1 条
+    - 音乐 1 条
+    - Spine 封面 1 条，带 `spineId`
+    - 多语言图片 2 条（`zh-CN`、`en-US`）
+  - 商品：
+    - 单品 1 条
+    - 复合商品 1 条
+- 真实 HTTP 验证结果：
+  - `GET /resource/query?gameId=1001&type=1` 成功返回 `default` 分组和背景图
+  - `GET /resource/getImageInfo?gameId=1001&ids=res-bg-1001,spine-group-1001` 成功同时返回普通资源和 Spine 资源
+  - `GET /commodity/queryList?gameId=1001&type=0` 成功返回两条商品，并保留字符串化 `effect`
+- 当前判断：
+  - M1 文档里的步骤 07、08、09、10、11 已全部补齐
+  - 现在可以正式进入步骤 12，把前端切到 Go 做首个可用版本联调
+
 ### 后续排期
 
-1. 步骤 11：素材与商品读取
-2. 步骤 12：切前端到 Go，做首个可用版本联调
+1. 步骤 12：切前端到 Go，做首个可用版本联调
 
 ## 接手说明
 

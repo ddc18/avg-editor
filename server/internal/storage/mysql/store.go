@@ -364,6 +364,152 @@ func (s *Store) ListFavorItems(ctx context.Context, gameID string) ([]string, er
 	return items, nil
 }
 
+// ListResourceGroups 返回指定类型的资源分组列表。
+func (s *Store) ListResourceGroups(ctx context.Context, gameID string, resourceType int) ([]storage.ResourceGroup, error) {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return nil, err
+	}
+
+	const query = `
+SELECT catalog_name, resource_id, name, url, size, uploaded_at, width, height, spine_id
+FROM editor_resources
+WHERE game_external_id = ? AND resource_type = ?
+ORDER BY catalog_sort_order ASC, resource_sort_order ASC, id ASC
+`
+
+	rows, err := s.db.QueryContext(ctx, query, gameID, resourceType)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	groupMap := make(map[string]*storage.ResourceGroup) // 方便按目录名聚合资源
+	order := make([]string, 0)                          // 记录目录出现顺序
+	for rows.Next() {
+		var catalogName string        // 资源目录名
+		var item storage.ResourceInfo // 当前资源
+		var uploadedAt int64          // 上传时间戳
+		if err := rows.Scan(&catalogName, &item.ID, &item.Name, &item.URL, &item.Size, &uploadedAt, &item.Width, &item.Height, &item.SpineID); err != nil {
+			return nil, err
+		}
+		item.Time = uploadedAt
+
+		group, ok := groupMap[catalogName]
+		if !ok {
+			group = &storage.ResourceGroup{Label: catalogName} // 首次出现时创建新分组
+			groupMap[catalogName] = group
+			order = append(order, catalogName)
+		}
+		group.Children = append(group.Children, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	result := make([]storage.ResourceGroup, 0, len(order)) // 按目录顺序输出分组
+	for _, catalogName := range order {
+		result = append(result, *groupMap[catalogName])
+	}
+
+	return result, nil
+}
+
+// ListResourcesByIDs 返回指定资源 ID 集合的详情列表。
+func (s *Store) ListResourcesByIDs(ctx context.Context, gameID string, ids []string) ([]storage.ResourceInfo, error) {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		return []storage.ResourceInfo{}, nil
+	}
+
+	args := make([]any, 0, 1+len(ids)*2) // 查询参数
+	args = append(args, gameID)
+	queryBuilder := strings.Builder{} // 动态拼接支持 id 或 spine_id 的查询
+	queryBuilder.WriteString(`
+SELECT resource_id, name, url, size, uploaded_at, width, height, spine_id
+FROM editor_resources
+WHERE game_external_id = ? AND (
+`)
+	for index, id := range ids {
+		if index > 0 {
+			queryBuilder.WriteString(" OR ")
+		}
+		queryBuilder.WriteString("resource_id = ? OR spine_id = ?")
+		args = append(args, id, id)
+	}
+	queryBuilder.WriteString(")\nORDER BY id ASC")
+
+	rows, err := s.db.QueryContext(ctx, queryBuilder.String(), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	result := make([]storage.ResourceInfo, 0, len(ids)) // 资源详情列表
+	seen := make(map[string]bool)                       // 去重后的资源键
+	for rows.Next() {
+		var item storage.ResourceInfo // 当前资源
+		var uploadedAt int64          // 上传时间戳
+		if err := rows.Scan(&item.ID, &item.Name, &item.URL, &item.Size, &uploadedAt, &item.Width, &item.Height, &item.SpineID); err != nil {
+			return nil, err
+		}
+		item.Time = uploadedAt
+
+		key := item.ID + "|" + item.SpineID // 同一条资源只保留一次
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		result = append(result, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return result, nil
+}
+
+// ListCommodities 返回指定作品下的商品列表。
+func (s *Store) ListCommodities(ctx context.Context, gameID string, productType int) ([]storage.Commodity, error) {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return nil, err
+	}
+
+	args := []any{gameID} // 商品查询参数
+	queryBuilder := strings.Builder{}
+	queryBuilder.WriteString(`
+SELECT product_id, name, product_type, type, price_coins, price_coupons, buy_num, effect_json
+FROM editor_commodities
+WHERE game_external_id = ?
+`)
+	if productType != 0 {
+		queryBuilder.WriteString("AND product_type = ?\n")
+		args = append(args, productType)
+	}
+	queryBuilder.WriteString("ORDER BY sort_order ASC, id ASC")
+
+	rows, err := s.db.QueryContext(ctx, queryBuilder.String(), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	result := make([]storage.Commodity, 0) // 商品列表
+	for rows.Next() {
+		var item storage.Commodity // 当前商品
+		if err := rows.Scan(&item.ID, &item.Name, &item.ProductType, &item.Type, &item.PriceCoins, &item.PriceCoupons, &item.BuyNum, &item.Effect); err != nil {
+			return nil, err
+		}
+		result = append(result, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return result, nil
+}
+
 // newNodeID 生成用于剧情节点的随机字符串 ID。
 func newNodeID() (string, error) {
 	bytes := make([]byte, 8) // 16 位十六进制足够支撑本地联调

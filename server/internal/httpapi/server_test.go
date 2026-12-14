@@ -419,6 +419,93 @@ func TestI18nQueryReturnsJSONString(t *testing.T) {
 	}
 }
 
+// TestResourceQueryReturnsJSONString 验证素材列表按 JSON 字符串返回。
+func TestResourceQueryReturnsJSONString(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	req := httptest.NewRequest(http.MethodGet, "/resource/query?gameId=1001&type=1", nil)
+	recorder := httptest.NewRecorder()
+
+	server.Handler().ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("unexpected status code: got %d want %d", recorder.Code, http.StatusOK)
+	}
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, recorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var dataString string // 被二次包装的 JSON 文本
+	mustDecodeJSON(t, envelope.Data, &dataString)
+
+	var raw []map[string]any // 素材分组数组
+	mustDecodeJSON(t, []byte(dataString), &raw)
+	if len(raw) != 1 || raw[0]["label"] != "default" {
+		t.Fatalf("unexpected resource groups payload: %s", dataString)
+	}
+}
+
+// TestResourceGetImageInfoReturnsJSONString 验证资源详情按 JSON 字符串返回。
+func TestResourceGetImageInfoReturnsJSONString(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	req := httptest.NewRequest(http.MethodGet, "/resource/getImageInfo?gameId=1001&ids=res-bg-1001,spine-group-1001", nil)
+	recorder := httptest.NewRecorder()
+
+	server.Handler().ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("unexpected status code: got %d want %d", recorder.Code, http.StatusOK)
+	}
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, recorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var dataString string // 被二次包装的 JSON 文本
+	mustDecodeJSON(t, envelope.Data, &dataString)
+
+	var raw []map[string]any // 资源详情数组
+	mustDecodeJSON(t, []byte(dataString), &raw)
+	if len(raw) != 2 {
+		t.Fatalf("unexpected resource info length: got %d want %d", len(raw), 2)
+	}
+}
+
+// TestCommodityQueryListReturnsJSONString 验证商品列表按 JSON 字符串返回。
+func TestCommodityQueryListReturnsJSONString(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	req := httptest.NewRequest(http.MethodGet, "/commodity/queryList?gameId=1001&type=0", nil)
+	recorder := httptest.NewRecorder()
+
+	server.Handler().ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("unexpected status code: got %d want %d", recorder.Code, http.StatusOK)
+	}
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, recorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var dataString string // 被二次包装的 JSON 文本
+	mustDecodeJSON(t, envelope.Data, &dataString)
+
+	var raw []map[string]any // 商品数组
+	mustDecodeJSON(t, []byte(dataString), &raw)
+	if len(raw) != 2 || raw[0]["effect"] == nil {
+		t.Fatalf("unexpected commodity payload: %s", dataString)
+	}
+}
+
 // TestStoryCreateReturnsNewID 验证剧情创建返回新的节点 ID。
 func TestStoryCreateReturnsNewID(t *testing.T) {
 	server := newTestServer() // 使用固定样本构造测试服务
@@ -604,6 +691,35 @@ func newTestServer() *Server {
 				storage.DocumentKindFavor:   `["InsertPlot$as_display","InsertPlot$as_jump"]`,
 				storage.DocumentKindCheat:   `[{"id":"cheat-1001","name":"默认防作弊","condition":"player.gold > 100"}]`,
 				storage.DocumentKindI18n:    `[{"key":"i18n-1001","id":"text1","zh-CN":"你好","zh-TW":"你好","en-US":"Hello","ja-JP":"こんにちは","ko-KR":"안녕하세요"}]`,
+			},
+		},
+		Resources: map[string][]memory.SeedResourceGroup{
+			"1001": {
+				{
+					Type:  1,
+					Label: "default",
+					Children: []memory.SeedResourceInfo{
+						{ID: "res-bg-1001", Name: "background-demo.png", URL: "https://example.com/background-demo.png", Size: 245760, Time: 1734163200, Width: 1280, Height: 720},
+					},
+				},
+				{
+					Type:  8,
+					Label: "default",
+					Children: []memory.SeedResourceInfo{
+						{ID: "res-spine-cover-1001", Name: "spine-cover-demo.png", URL: "https://example.com/spine-cover-demo.png", Size: 210944, Time: 1734163203, Width: 720, Height: 1280, SpineID: "spine-group-1001"},
+					},
+				},
+			},
+		},
+		Lookup: map[string]memory.SeedResourceInfo{
+			"res-bg-1001":          {ID: "res-bg-1001", Name: "background-demo.png", URL: "https://example.com/background-demo.png", Size: 245760, Time: 1734163200, Width: 1280, Height: 720},
+			"res-spine-cover-1001": {ID: "res-spine-cover-1001", Name: "spine-cover-demo.png", URL: "https://example.com/spine-cover-demo.png", Size: 210944, Time: 1734163203, Width: 720, Height: 1280, SpineID: "spine-group-1001"},
+			"spine-group-1001":     {ID: "res-spine-cover-1001", Name: "spine-cover-demo.png", URL: "https://example.com/spine-cover-demo.png", Size: 210944, Time: 1734163203, Width: 720, Height: 1280, SpineID: "spine-group-1001"},
+		},
+		Commodities: map[string][]storage.Commodity{
+			"1001": {
+				{ID: "goods-single-1001", Name: "金币礼包", ProductType: 1, Type: 2, PriceCoins: 10, PriceCoupons: 0, BuyNum: 1, Effect: `[{"varName":"gold","value":100,"operation":"ADD"}]`},
+				{ID: "goods-multi-1001", Name: "新手组合包", ProductType: 2, Type: 0, PriceCoins: 18, PriceCoupons: 2, BuyNum: 1, Effect: `[{"name":"金币礼包","id":"goods-single-1001","count":2}]`},
 			},
 		},
 	})

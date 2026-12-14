@@ -115,3 +115,159 @@ INSERT INTO editor_game_documents (
 )
 ON DUPLICATE KEY UPDATE
     data = VALUES(data);
+
+INSERT INTO editor_resources (
+    resource_id,
+    game_external_id,
+    resource_type,
+    catalog_name,
+    catalog_sort_order,
+    resource_sort_order,
+    name,
+    url,
+    size,
+    uploaded_at,
+    width,
+    height,
+    spine_id
+) VALUES (
+    'res-bg-1001',
+    1001,
+    1,
+    'default',
+    0,
+    0,
+    'background-demo.png',
+    'https://coresg-normal.trae.ai/api/ide/v1/text_to_image?prompt=soft%20anime%20visual%20novel%20background%2C%20sunlit%20classroom%2C%20clean%20illustration%2C%20website%20asset&image_size=landscape_16_9',
+    245760,
+    1734163200,
+    1280,
+    720,
+    ''
+), (
+    'res-portrait-1001',
+    1001,
+    2,
+    'default',
+    0,
+    0,
+    'portrait-demo.png',
+    'https://coresg-normal.trae.ai/api/ide/v1/text_to_image?prompt=anime%20character%20portrait%2C%20female%20heroine%2C%20transparent%20background%20style%2C%20clean%20visual%20novel%20asset&image_size=portrait_4_3',
+    188416,
+    1734163201,
+    720,
+    1280,
+    ''
+), (
+    'res-bgm-1001',
+    1001,
+    5,
+    'default',
+    0,
+    0,
+    'bgm-demo.mp3',
+    'https://example.com/assets/bgm-demo.mp3',
+    1048576,
+    1734163202,
+    0,
+    0,
+    ''
+), (
+    'res-spine-cover-1001',
+    1001,
+    8,
+    'default',
+    0,
+    0,
+    'spine-cover-demo.png',
+    'https://coresg-normal.trae.ai/api/ide/v1/text_to_image?prompt=anime%20monster%20spine%20cover%2C%20dynamic%20pose%2C%20clean%20game%20asset&image_size=portrait_4_3',
+    210944,
+    1734163203,
+    720,
+    1280,
+    'spine-group-1001'
+), (
+    'res-i18n-zh-1001',
+    1001,
+    9,
+    'zh-CN',
+    0,
+    0,
+    'hero-zh.png',
+    'https://coresg-normal.trae.ai/api/ide/v1/text_to_image?prompt=anime%20hero%20illustration%2C%20chinese%20localization%20art%2C%20clean%20visual%20novel%20asset&image_size=portrait_4_3',
+    192512,
+    1734163204,
+    720,
+    1280,
+    ''
+), (
+    'res-i18n-en-1001',
+    1001,
+    9,
+    'en-US',
+    1,
+    0,
+    'hero-en.png',
+    'https://coresg-normal.trae.ai/api/ide/v1/text_to_image?prompt=anime%20hero%20illustration%2C%20english%20localization%20art%2C%20clean%20visual%20novel%20asset&image_size=portrait_4_3',
+    193024,
+    1734163205,
+    720,
+    1280,
+    ''
+)
+ON DUPLICATE KEY UPDATE
+    resource_type = VALUES(resource_type),
+    catalog_name = VALUES(catalog_name),
+    catalog_sort_order = VALUES(catalog_sort_order),
+    resource_sort_order = VALUES(resource_sort_order),
+    name = VALUES(name),
+    url = VALUES(url),
+    size = VALUES(size),
+    uploaded_at = VALUES(uploaded_at),
+    width = VALUES(width),
+    height = VALUES(height),
+    spine_id = VALUES(spine_id);
+
+INSERT INTO editor_commodities (
+    product_id,
+    game_external_id,
+    product_type,
+    type,
+    name,
+    price_coins,
+    price_coupons,
+    buy_num,
+    effect_json,
+    sort_order
+) VALUES (
+    'goods-single-1001',
+    1001,
+    1,
+    2,
+    '金币礼包',
+    10,
+    0,
+    1,
+    '[{"varName":"gold","value":100,"operation":"ADD"}]',
+    0
+), (
+    'goods-multi-1001',
+    1001,
+    2,
+    0,
+    '新手组合包',
+    18,
+    2,
+    1,
+    '[{"name":"金币礼包","id":"goods-single-1001","count":2}]',
+    1
+)
+ON DUPLICATE KEY UPDATE
+    product_type = VALUES(product_type),
+    type = VALUES(type),
+    name = VALUES(name),
+    price_coins = VALUES(price_coins),
+    price_coupons = VALUES(price_coupons),
+    buy_num = VALUES(buy_num),
+    effect_json = VALUES(effect_json),
+    sort_order = VALUES(sort_order);

@@ -43,6 +43,36 @@ type Font struct {
 	URL  string `json:"url"`  // 字体资源地址
 }
 
+// ResourceGroup 表示素材窗口消费的一组资源。
+type ResourceGroup struct {
+	Label    string         `json:"label"`    // 分组名称
+	Children []ResourceInfo `json:"children"` // 分组下的资源列表
+}
+
+// ResourceInfo 对齐前端缓存和素材窗口消费的资源对象。
+type ResourceInfo struct {
+	ID      string `json:"id"`                // 资源 ID
+	Name    string `json:"name"`              // 资源名称
+	URL     string `json:"url"`               // 资源访问地址
+	Size    int64  `json:"size"`              // 文件大小
+	Time    int64  `json:"time"`              // 上传时间戳
+	Width   int    `json:"width"`             // 资源宽度
+	Height  int    `json:"height"`            // 资源高度
+	SpineID string `json:"spineId,omitempty"` // Spine 组 ID
+}
+
+// Commodity 表示商品配置弹窗消费的一条商品记录。
+type Commodity struct {
+	ID           string `json:"id"`           // 商品 ID
+	Name         string `json:"name"`         // 商品名称
+	ProductType  int    `json:"productType"`  // 商品种类，1 单品，2 复合商品
+	Type         int    `json:"type"`         // 单品类型或复合商品占位类型
+	PriceCoins   int    `json:"priceCoins"`   // M 币价格
+	PriceCoupons int    `json:"priceCoupons"` // M 券价格
+	BuyNum       int    `json:"buyNum"`       // 购买属性
+	Effect       string `json:"effect"`       // 字符串化 effect，前端会再次 JSON.parse
+}
+
 // BootstrapStore 只包含当前首批接口所需的最小读能力。
 type BootstrapStore interface {
 	GetGameInfo(ctx context.Context, gameID string) (GameInfo, error)
@@ -58,4 +88,7 @@ type BootstrapStore interface {
 	DeleteStoryContent(ctx context.Context, nodeID string) error
 	GetGameDocument(ctx context.Context, gameID string, documentKind string) (string, error)
 	ListFavorItems(ctx context.Context, gameID string) ([]string, error)
+	ListResourceGroups(ctx context.Context, gameID string, resourceType int) ([]ResourceGroup, error)
+	ListResourcesByIDs(ctx context.Context, gameID string, ids []string) ([]ResourceInfo, error)
+	ListCommodities(ctx context.Context, gameID string, productType int) ([]Commodity, error)
 }

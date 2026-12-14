@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"avg-editor-html/server/internal/storage"
@@ -200,6 +201,88 @@ func (s *Server) handleI18nQuery(w http.ResponseWriter, r *http.Request) {
 	s.handleGameDocumentQuery(w, r, storage.DocumentKindI18n)
 }
 
+// handleResourceQuery 返回素材窗口消费的分组 JSON 字符串。
+func (s *Server) handleResourceQuery(w http.ResponseWriter, r *http.Request) {
+	gameID := strings.TrimSpace(r.URL.Query().Get("gameId")) // 前端通过 query 传 gameId
+	if gameID == "" {
+		http.Error(w, "missing gameId", http.StatusBadRequest)
+		return
+	}
+
+	resourceType, err := parseIntQuery(r, "type") // 素材类型由 query 透传
+	if err != nil {
+		http.Error(w, "invalid type", http.StatusBadRequest)
+		return
+	}
+
+	data, err := s.store.ListResourceGroups(r.Context(), gameID, resourceType)
+	if mapStoreError(w, err, s.logger) {
+		return
+	}
+
+	payload, err := json.Marshal(data)
+	if err != nil {
+		s.logger.Printf("marshal resource groups failed: %v", err)
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		return
+	}
+
+	writeSuccess(w, string(payload))
+}
+
+// handleResourceGetImageInfo 返回指定资源详情 JSON 字符串。
+func (s *Server) handleResourceGetImageInfo(w http.ResponseWriter, r *http.Request) {
+	gameID := strings.TrimSpace(r.URL.Query().Get("gameId")) // 前端通过 query 传 gameId
+	if gameID == "" {
+		http.Error(w, "missing gameId", http.StatusBadRequest)
+		return
+	}
+
+	ids := parseIDs(r.URL.Query().Get("ids")) // 资源 id 可为逗号串
+	data, err := s.store.ListResourcesByIDs(r.Context(), gameID, ids)
+	if mapStoreError(w, err, s.logger) {
+		return
+	}
+
+	payload, err := json.Marshal(data)
+	if err != nil {
+		s.logger.Printf("marshal resource infos failed: %v", err)
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		return
+	}
+
+	writeSuccess(w, string(payload))
+}
+
+// handleCommodityQueryList 返回商品列表 JSON 字符串。
+func (s *Server) handleCommodityQueryList(w http.ResponseWriter, r *http.Request) {
+	gameID := strings.TrimSpace(r.URL.Query().Get("gameId")) // 前端通过 query 传 gameId
+	if gameID == "" {
+		http.Error(w, "missing gameId", http.StatusBadRequest)
+		return
+	}
+
+	productType, err := parseIntQueryWithDefault(r, "type", 0) // 商品类型缺省时返回全部
+	if err != nil {
+		http.Error(w, "invalid type", http.StatusBadRequest)
+		return
+	}
+
+	data, err := s.store.ListCommodities(r.Context(), gameID, productType)
+	if mapStoreError(w, err, s.logger) {
+		return
+	}
+
+	payload, err := json.Marshal(data)
+	if err != nil {
+		s.logger.Printf("marshal commodity list failed: %v", err)
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		return
+	}
+
+	writeSuccess(w, string(payload))
+}
+
 // handleStoryCreate 创建新的剧情节点并返回新 ID。
 func (s *Server) handleStoryCreate(w http.ResponseWriter, r *http.Request) {
 	var req storyCreateRequest // 请求体中的最小字段集合
@@ -375,4 +458,34 @@ func parseIDs(raw string) []string {
 	}
 
 	return ids
+}
+
+// parseIntQuery 解析必须存在的整型 query 参数。
+func parseIntQuery(r *http.Request, key string) (int, error) {
+	raw := strings.TrimSpace(r.URL.Query().Get(key)) // 必填整型参数
+	if raw == "" {
+		return 0, strconv.ErrSyntax
+	}
+
+	value, err := strconv.Atoi(raw) // 当前前端约定用十进制数值
+	if err != nil {
+		return 0, err
+	}
+
+	return value, nil
+}
+
+// parseIntQueryWithDefault 解析整型 query 参数，允许为空时回退默认值。
+func parseIntQueryWithDefault(r *http.Request, key string, defaultValue int) (int, error) {
+	raw := strings.TrimSpace(r.URL.Query().Get(key)) // 兼容空白 query 值
+	if raw == "" {
+		return defaultValue, nil
+	}
+
+	value, err := strconv.Atoi(raw) // 当前前端约定用十进制数值
+	if err != nil {
+		return 0, err
+	}
+
+	return value, nil
 }

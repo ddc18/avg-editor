@@ -12,23 +12,29 @@ import (
 
 // Store 用内存数据承载 httptest 的固定样本。
 type Store struct {
-	games      map[string]storage.GameInfo             // 按作品 ID 索引的测试作品
-	teamLogins map[string]map[string]storage.TeamLogin // 按作品和用户索引的团队身份
-	fonts      []storage.Font                          // 首屏字体列表
-	trees      map[string]map[string]string            // 按作品和树类型索引的目录 JSON
-	contents   map[string]SeedContent                  // 按节点 ID 索引的详情内容
-	documents  map[string]map[string]string            // 按作品和文档类型索引的作品级文档
-	nextNodeID uint64                                  // 自增的剧情节点 ID 游标
+	games       map[string]storage.GameInfo             // 按作品 ID 索引的测试作品
+	teamLogins  map[string]map[string]storage.TeamLogin // 按作品和用户索引的团队身份
+	fonts       []storage.Font                          // 首屏字体列表
+	trees       map[string]map[string]string            // 按作品和树类型索引的目录 JSON
+	contents    map[string]SeedContent                  // 按节点 ID 索引的详情内容
+	documents   map[string]map[string]string            // 按作品和文档类型索引的作品级文档
+	resources   map[string][]SeedResourceGroup          // 按作品索引的资源分组样本
+	lookup      map[string]SeedResourceInfo             // 按资源 ID 或 spineId 索引的资源详情
+	commodities map[string][]storage.Commodity          // 按作品索引的商品样本
+	nextNodeID  uint64                                  // 自增的剧情节点 ID 游标
 }
 
 // Seed 打包测试时需要的最小样本。
 type Seed struct {
-	Games      map[string]storage.GameInfo             // 作品基础信息
-	TeamLogins map[string]map[string]storage.TeamLogin // 团队身份样本
-	Fonts      []storage.Font                          // 字体样本
-	Trees      map[string]map[string]string            // 树结构样本
-	Contents   map[string]SeedContent                  // 节点详情样本
-	Documents  map[string]map[string]string            // 作品级文档样本
+	Games       map[string]storage.GameInfo             // 作品基础信息
+	TeamLogins  map[string]map[string]storage.TeamLogin // 团队身份样本
+	Fonts       []storage.Font                          // 字体样本
+	Trees       map[string]map[string]string            // 树结构样本
+	Contents    map[string]SeedContent                  // 节点详情样本
+	Documents   map[string]map[string]string            // 作品级文档样本
+	Resources   map[string][]SeedResourceGroup          // 资源分组样本
+	Lookup      map[string]SeedResourceInfo             // 资源详情样本
+	Commodities map[string][]storage.Commodity          // 商品样本
 }
 
 // SeedContent 表示一个节点详情在内存中的固定样本。
@@ -39,16 +45,38 @@ type SeedContent struct {
 	WordCount int    // 剧情节点字数
 }
 
+// SeedResourceGroup 表示一组素材窗口样本。
+type SeedResourceGroup struct {
+	Type     int                // 资源类型
+	Label    string             // 分组名称
+	Children []SeedResourceInfo // 分组下的资源列表
+}
+
+// SeedResourceInfo 表示资源读取接口的最小样本。
+type SeedResourceInfo struct {
+	ID      string // 资源 ID
+	Name    string // 资源名称
+	URL     string // 资源地址
+	Size    int64  // 文件大小
+	Time    int64  // 上传时间戳
+	Width   int    // 资源宽度
+	Height  int    // 资源高度
+	SpineID string // Spine 组 ID
+}
+
 // NewStore 根据固定样本创建内存仓储。
 func NewStore(seed Seed) *Store {
 	return &Store{
-		games:      seed.Games,
-		teamLogins: seed.TeamLogins,
-		fonts:      seed.Fonts,
-		trees:      seed.Trees,
-		contents:   seed.Contents,
-		documents:  seed.Documents,
-		nextNodeID: 2000,
+		games:       seed.Games,
+		teamLogins:  seed.TeamLogins,
+		fonts:       seed.Fonts,
+		trees:       seed.Trees,
+		contents:    seed.Contents,
+		documents:   seed.Documents,
+		resources:   seed.Resources,
+		lookup:      seed.Lookup,
+		commodities: seed.Commodities,
+		nextNodeID:  2000,
 	}
 }
 
@@ -233,4 +261,90 @@ func (s *Store) ListFavorItems(ctx context.Context, gameID string) ([]string, er
 	}
 
 	return []string{}, nil
+}
+
+// ListResourceGroups 返回指定类型的资源分组列表。
+func (s *Store) ListResourceGroups(ctx context.Context, gameID string, resourceType int) ([]storage.ResourceGroup, error) {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return nil, err
+	}
+
+	groups := make([]storage.ResourceGroup, 0) // 素材分组列表
+	for _, group := range s.resources[gameID] {
+		if group.Type != resourceType {
+			continue
+		}
+
+		children := make([]storage.ResourceInfo, 0, len(group.Children)) // 当前分组子项
+		for _, item := range group.Children {
+			children = append(children, storage.ResourceInfo{
+				ID:      item.ID,
+				Name:    item.Name,
+				URL:     item.URL,
+				Size:    item.Size,
+				Time:    item.Time,
+				Width:   item.Width,
+				Height:  item.Height,
+				SpineID: item.SpineID,
+			})
+		}
+
+		groups = append(groups, storage.ResourceGroup{
+			Label:    group.Label,
+			Children: children,
+		})
+	}
+
+	return groups, nil
+}
+
+// ListResourcesByIDs 返回指定资源 ID 集合的详情列表。
+func (s *Store) ListResourcesByIDs(ctx context.Context, gameID string, ids []string) ([]storage.ResourceInfo, error) {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return nil, err
+	}
+
+	result := make([]storage.ResourceInfo, 0, len(ids)) // 资源详情列表
+	seen := make(map[string]bool)                       // 去重后的资源键
+	for _, id := range ids {
+		item, ok := s.lookup[id]
+		if !ok {
+			continue
+		}
+		key := item.ID + "|" + item.SpineID // 同一条资源只返回一次
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		result = append(result, storage.ResourceInfo{
+			ID:      item.ID,
+			Name:    item.Name,
+			URL:     item.URL,
+			Size:    item.Size,
+			Time:    item.Time,
+			Width:   item.Width,
+			Height:  item.Height,
+			SpineID: item.SpineID,
+		})
+	}
+
+	return result, nil
+}
+
+// ListCommodities 返回指定作品下的商品列表。
+func (s *Store) ListCommodities(ctx context.Context, gameID string, productType int) ([]storage.Commodity, error) {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return nil, err
+	}
+
+	all := s.commodities[gameID]                     // 当前作品全部商品
+	result := make([]storage.Commodity, 0, len(all)) // 过滤后的商品列表
+	for _, item := range all {
+		if productType != 0 && item.ProductType != productType {
+			continue
+		}
+		result = append(result, item)
+	}
+
+	return result, nil
 }
