@@ -135,6 +135,22 @@ func (s *Server) handleTeamUnlock(w http.ResponseWriter, r *http.Request) {
 	writeSuccess(w, "")
 }
 
+// handleTeamAction 返回当前作品的锁定列表，当前阶段先返回空数组。
+func (s *Server) handleTeamAction(w http.ResponseWriter, r *http.Request) {
+	gameID := strings.TrimSpace(r.URL.Query().Get("gameId")) // 前端通过 query 传 gameId
+	if gameID == "" {
+		http.Error(w, "missing gameId", http.StatusBadRequest)
+		return
+	}
+
+	// 步骤12只需要首屏初始化成功，M5 再补真实占用状态。
+	if _, err := s.store.GetGameInfo(r.Context(), gameID); mapStoreError(w, err, s.logger) {
+		return
+	}
+
+	writeSuccess(w, []any{})
+}
+
 // handleFontQueryList 返回首屏字体列表 JSON 文本。
 func (s *Server) handleFontQueryList(w http.ResponseWriter, r *http.Request) {
 	fonts, err := s.store.ListFonts(r.Context())

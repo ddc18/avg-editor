@@ -40,6 +40,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /game/getInfo", s.handleGameGetInfo)
 	mux.HandleFunc("POST /team/login", s.handleTeamLogin)
 	mux.HandleFunc("GET /font/queryList", s.handleFontQueryList)
+	mux.HandleFunc("GET /team/action", s.handleTeamAction)
 	mux.HandleFunc("POST /team/unlock", s.handleTeamUnlock)
 	mux.HandleFunc("GET /ui/queryList", s.handleUIQueryList)
 	mux.HandleFunc("GET /code/queryList", s.handleCodeQueryList)
@@ -61,7 +62,29 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /story/words", s.handleStoryWords)
 	mux.HandleFunc("DELETE /story/del", s.handleStoryDelete)
 
-	return mux
+	return s.withCORS(mux)
+}
+
+// withCORS 为本地联调补充跨域响应头和预检处理。
+func (s *Server) withCORS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin") // 浏览器跨域联调时带来的来源
+		if origin != "" {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Vary", "Origin")
+		} else {
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+		}
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, userid, token")
+
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent) // 预检请求不进入业务路由
+			return
+		}
+
+		next.ServeHTTP(w, r)
+	})
 }
 
 // writeSuccess 输出成功外壳。

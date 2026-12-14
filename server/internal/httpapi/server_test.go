@@ -193,6 +193,55 @@ func TestTeamUnlockReturnsSuccessEnvelope(t *testing.T) {
 	}
 }
 
+// TestTeamActionReturnsArray 验证占用查询在当前阶段返回空数组。
+func TestTeamActionReturnsArray(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	req := httptest.NewRequest(http.MethodGet, "/team/action?gameId=1001", nil)
+	recorder := httptest.NewRecorder()
+
+	server.Handler().ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("unexpected status code: got %d want %d", recorder.Code, http.StatusOK)
+	}
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, recorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var actions []map[string]any // 当前阶段用空数组表示无锁定项
+	mustDecodeJSON(t, envelope.Data, &actions)
+	if len(actions) != 0 {
+		t.Fatalf("expected empty team action list, got %#v", actions)
+	}
+}
+
+// TestCORSPreflightReturnsNoContent 验证浏览器预检能拿到跨域允许头。
+func TestCORSPreflightReturnsNoContent(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	req := httptest.NewRequest(http.MethodOptions, "/story/edit", nil)
+	req.Header.Set("Origin", "http://localhost:3000")
+	req.Header.Set("Access-Control-Request-Method", "POST")
+	req.Header.Set("Access-Control-Request-Headers", "content-type,userid,token")
+	recorder := httptest.NewRecorder()
+
+	server.Handler().ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("unexpected status code: got %d want %d", recorder.Code, http.StatusNoContent)
+	}
+	if recorder.Header().Get("Access-Control-Allow-Origin") != "http://localhost:3000" {
+		t.Fatalf("unexpected allow origin: got %q", recorder.Header().Get("Access-Control-Allow-Origin"))
+	}
+	if recorder.Header().Get("Access-Control-Allow-Headers") == "" {
+		t.Fatalf("expected allow headers to be present")
+	}
+}
+
 // TestStoryQueryListReturnsJSONString 验证剧情树按 JSON 字符串返回。
 func TestStoryQueryListReturnsJSONString(t *testing.T) {
 	server := newTestServer() // 使用固定样本构造测试服务
