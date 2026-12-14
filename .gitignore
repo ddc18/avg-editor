@@ -27,6 +27,7 @@ node_modules/
 #//////////////////////////
 .DS_Store
 .next
+.codegraph
 out
 editor
 editor-web
