@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 
 	"avg-editor-html/server/internal/storage"
 )
@@ -110,4 +111,99 @@ ORDER BY sort_order ASC, id ASC
 	}
 
 	return fonts, nil
+}
+
+// GetTreeDocument 查询指定作品和类型的目录 JSON 文本。
+func (s *Store) GetTreeDocument(ctx context.Context, gameID string, treeKind string) (string, error) {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return "", err
+	}
+
+	const query = `
+SELECT data
+FROM editor_tree_documents
+WHERE game_external_id = ? AND tree_kind = ?
+LIMIT 1
+`
+
+	var data string // 目录 JSON 文本
+	err := s.db.QueryRowContext(ctx, query, gameID, treeKind).Scan(&data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "null", nil
+	}
+	if err != nil {
+		return "", err
+	}
+
+	return data, nil
+}
+
+// GetNodeContent 查询指定节点的详情内容。
+func (s *Store) GetNodeContent(ctx context.Context, nodeID string, contentKind string) (string, bool, error) {
+	const query = `
+SELECT data
+FROM editor_node_contents
+WHERE node_id = ? AND content_kind = ?
+LIMIT 1
+`
+
+	var data string // 节点详情内容
+	err := s.db.QueryRowContext(ctx, query, nodeID, contentKind).Scan(&data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+
+	return data, true, nil
+}
+
+// ListUINodeContents 查询指定作品下的 UI 详情映射。
+func (s *Store) ListUINodeContents(ctx context.Context, gameID string, ids []string) (map[string]string, error) {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return nil, err
+	}
+
+	args := []any{gameID, storage.TreeKindUI} // 查询参数
+	queryBuilder := strings.Builder{}          // 动态拼接批量查询 SQL
+	queryBuilder.WriteString(`
+SELECT node_id, data
+FROM editor_node_contents
+WHERE game_external_id = ? AND content_kind = ?
+`)
+
+	if len(ids) > 0 {
+		queryBuilder.WriteString("AND node_id IN (")
+		for index, nodeID := range ids {
+			if index > 0 {
+				queryBuilder.WriteString(",")
+			}
+			queryBuilder.WriteString("?")
+			args = append(args, nodeID)
+		}
+		queryBuilder.WriteString(")\n")
+	}
+	queryBuilder.WriteString("ORDER BY node_id ASC")
+
+	rows, err := s.db.QueryContext(ctx, queryBuilder.String(), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	result := make(map[string]string) // UI 详情返回映射
+	for rows.Next() {
+		var nodeID string // 节点 ID
+		var data string   // 节点详情 JSON 文本
+		if err := rows.Scan(&nodeID, &data); err != nil {
+			return nil, err
+		}
+		result[nodeID] = data
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return result, nil
 }

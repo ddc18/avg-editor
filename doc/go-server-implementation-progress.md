@@ -1,0 +1,199 @@
+# Go 服务实施进度记录
+
+用于记录 Go 服务重建过程中每一步的实际完成情况、产出文件、验证结果和下一步衔接点，方便中途切换人员后继续接入。
+
+## 当前状态
+
+- 当前目标：先让 Go 服务在本地可启动，再逐步补齐 M1 接口。
+- 当前阶段：M1 已完成步骤 08，准备进入剧情写入与补齐只读查询。
+- 下一步：实现步骤 09 的剧情新建、保存、字数与删除，并补步骤 10、11 的只读接口。
+
+## 已完成步骤
+
+### 2026-12-14 1. 建立 Go 服务最小骨架
+
+- 对应实施步骤：04（部分完成）
+- 结果：
+  - 初始化 `server/go.mod`
+  - 建立启动入口 `server/cmd/editor-api/main.go`
+  - 建立配置层 `server/internal/config/config.go`
+  - 建立首批 HTTP 接口骨架：
+    - `GET /game/getInfo`
+    - `POST /team/login`
+    - `GET /font/queryList`
+  - 建立存储层抽象与实现：
+    - `server/internal/storage/store.go`
+    - `server/internal/storage/memory/store.go`
+    - `server/internal/storage/mysql/store.go`
+  - 建立首个迁移脚本 `server/migrations/0001_bootstrap_m1.sql`
+  - 建立接口测试：
+    - `server/internal/httpapi/server_test.go`
+    - `server/internal/config/config_test.go`
+- 说明：
+  - `game/getInfo` 与 `font/queryList` 已按前端契约返回 JSON 字符串。
+  - `team/login` 已按前端契约返回对象。
+
+### 2026-12-14 2. 补齐本地配置文件读取能力
+
+- 对应实施步骤：01、04（本地运行准备）
+- 结果：
+  - Go 配置读取支持优先读取 `server/.env.local`，再回退环境变量。
+  - `.gitignore` 已忽略：
+    - `server/.env`
+    - `server/.env.local`
+  - 已提供样例文件 `server/.env.local.example`
+  - 已创建本地文件 `server/.env.local`
+- 当前本地约定：
+  - 监听地址：`127.0.0.1:8080`
+  - 数据库名：`avg_editor`
+
+## 待执行步骤
+
+### 紧接下一步
+
+1. 进入步骤 09，开始接：
+   - `POST /story/create`
+   - `POST /story/editList`
+   - `POST /story/edit`
+   - `GET /story/words`
+   - `DELETE /story/del`
+2. 补步骤 10 的只读接口：
+   - `GET /setting/query`
+   - `GET /favor/queryList`
+   - `GET /cheat/query`
+   - `GET /i18n/query`
+3. 补步骤 11 的只读接口：
+   - `GET /resource/query`
+   - `GET /resource/getImageInfo`
+   - `GET /commodity/queryList`
+4. 完成 09、10、11 后，把前端 `editor_server_url` 切到 Go，执行步骤 12 的本地联调验收
+
+### 2026-12-14 3. 初始化数据库并验证服务可启动
+
+- 对应实施步骤：01、04、05（最小启动路径）
+- 结果：
+  - 已创建数据库 `avg_editor`
+  - 已执行迁移脚本 `server/migrations/0001_bootstrap_m1.sql`
+  - 已确认当前表：
+    - `editor_fonts`
+    - `editor_games`
+    - `editor_team_members`
+  - 已在 `server/` 下完成：
+    - `go mod tidy`
+    - `go test ./...`
+    - `go run ./cmd/editor-api`
+  - 已验证服务监听：`127.0.0.1:8080`
+  - 已验证接口：
+    - `GET /font/queryList` 返回成功态，当前为空数组
+    - `GET /game/getInfo?gameId=1001` 在无作品样本时返回业务码 `1006`
+
+### 2026-12-14 4. 补充最小联调种子
+
+- 对应实施步骤：05、07（本地联调准备）
+- 结果：
+  - 新增种子脚本 `server/testdata/bootstrap_seed.sql`
+  - 用于提供：
+    - 作品 `gameId=1001`
+    - 一条字体数据
+- 目的：
+  - 让 `/game/getInfo` 与 `/font/queryList` 能直接进入成功态
+  - 方便后续联调前端首屏
+
+### 2026-12-14 5. 修复响应字段名并完成首批接口成功态验证
+
+- 对应实施步骤：07（首屏接口契约）
+- 问题：
+  - 初次成功态验证时，接口 JSON 字段名仍为 Go 默认导出名：
+    - `ID`
+    - `Resolution`
+    - `Name`
+    - `Authority`
+  - 该格式不兼容前端实际消费字段。
+- 修复：
+  - 为 `GameInfo`、`Font`、`TeamLogin` 增加 `json` 标签
+  - 补充测试，断言小写或 camelCase 字段名
+  - 修正种子脚本的字体插入逻辑，避免重复执行后产生重复字体
+  - 清理一次重复字体后重新导入种子
+- 当前验证结果：
+  - `GET /font/queryList`
+    - 返回成功态
+    - 返回值字段为 `name`、`url`
+  - `GET /game/getInfo?gameId=1001`
+    - 返回成功态
+    - 返回值字段为 `id`、`resolution`、`gameName`、`gameTraditionalName`、`gameEnglishName`、`gameLang`
+  - `POST /team/login`
+    - 返回成功态
+    - 返回值字段为 `authority`、`team`
+- 当前运行状态：
+  - Go 服务已在本地 `127.0.0.1:8080` 成功启动
+  - `go test ./...` 已通过
+
+### 2026-12-14 6. 补齐 `POST /team/unlock`
+
+- 对应实施步骤：07（首屏接口剩余项）
+- 实现方式：
+  - 新增路由 `POST /team/unlock`
+  - 解析 `gameId`、`target`、`topic`
+  - 先校验作品存在
+  - 当前阶段返回成功壳子，不提前引入锁表和实时广播
+- 验证结果：
+  - 请求：
+    - `{"gameId":"1001","target":"local-user","topic":"var"}`
+  - 响应：
+    - `{"success":true,"data":""}`
+- 说明：
+  - 这一步先满足前端离开页面和弹窗关闭时的解锁调用
+  - 真正的占用状态落库与协作广播留到 M5 再接
+
+### 2026-12-14 7. 完成步骤 08 的三棵树与详情读取
+
+- 对应实施步骤：08
+- 新增迁移：
+  - `server/migrations/0002_step08_read_models.sql`
+- 新增或扩展数据：
+  - `editor_tree_documents`：按作品保存 `ui`、`code`、`story` 三棵树 JSON
+  - `editor_node_contents`：按 `node_id` 保存 `ui`、`code`、`story` 详情
+  - `server/testdata/bootstrap_seed.sql` 已补步骤 08 的最小树与详情样本
+- 新增接口：
+  - `GET /ui/queryList`
+  - `GET /code/queryList`
+  - `GET /story/queryList`
+  - `GET /ui/query`
+  - `GET /code/query`
+  - `GET /story/query`
+  - `GET /ui/batchQuery`
+- 契约要点：
+  - 三棵树 `queryList` 的 `data` 为 JSON 字符串
+  - `ui/query` 的 `data` 为 UI 文档 JSON 字符串
+  - `code/query`、`story/query` 的 `data` 为脚本原文字符串
+  - `ui/batchQuery` 的 `data` 为对象，键为 UI 节点 id，值为字符串化 UI 文档
+- 真实 HTTP 验证结果：
+  - `GET /ui/queryList?gameId=1001` 成功返回基础 UI 四个根用途与顺序
+  - `GET /code/queryList?gameId=1001` 成功返回函数根与一个叶子
+  - `GET /story/queryList?gameId=1001` 成功返回剧情根与一个叶子
+  - `GET /ui/query?id=ui-cover-1001` 成功返回可 `JSON.parse` 的 UI 文档
+  - `GET /code/query?id=code-1001` 成功返回脚本原文
+  - `GET /story/query?id=story-1001` 成功返回脚本原文
+  - `GET /ui/batchQuery?gameId=1001` 成功返回按 id 索引的对象
+- 本地测试建议：
+  - 可以现在把前端接口暂时指向 Go 做“局部读接口联调”，用于看 Network 是否命中步骤 07、08 的接口
+  - 不建议现在就做完整编辑器本地验收，因为步骤 12 依赖 09、10、11；首屏和编辑流程仍会缺少剧情写入、设置、多语言、素材与商品读取
+
+### 后续排期
+
+1. 步骤 09：剧情新建、保存、字数与删除
+2. 步骤 10：设置、收藏、防作弊条件与多语言读取
+3. 步骤 11：素材与商品读取
+4. 步骤 12：切前端到 Go，做首个可用版本联调
+
+## 接手说明
+
+- 本地敏感配置文件：`server/.env.local`（已忽略，不入库）
+- 当前数据库已完成初始化：
+  - 已创建 `avg_editor`
+  - 已执行首个迁移
+  - 已导入最小联调种子
+- 若后续由他人继续：
+  - 先读本文件
+  - 再读 `doc/go-server-implementation-steps.md`
+  - 然后从“紧接下一步”继续执行

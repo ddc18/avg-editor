@@ -40,6 +40,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /game/getInfo", s.handleGameGetInfo)
 	mux.HandleFunc("POST /team/login", s.handleTeamLogin)
 	mux.HandleFunc("GET /font/queryList", s.handleFontQueryList)
+	mux.HandleFunc("POST /team/unlock", s.handleTeamUnlock)
+	mux.HandleFunc("GET /ui/queryList", s.handleUIQueryList)
+	mux.HandleFunc("GET /code/queryList", s.handleCodeQueryList)
+	mux.HandleFunc("GET /story/queryList", s.handleStoryQueryList)
+	mux.HandleFunc("GET /ui/query", s.handleUIQuery)
+	mux.HandleFunc("GET /code/query", s.handleCodeQuery)
+	mux.HandleFunc("GET /story/query", s.handleStoryQuery)
+	mux.HandleFunc("GET /ui/batchQuery", s.handleUIBatchQuery)
 
 	return mux
 }

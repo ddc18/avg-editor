@@ -10,26 +10,32 @@ var (
 	ErrGameNotFound = errors.New("game not found")
 )
 
+const (
+	TreeKindUI    = "ui"    // UI 目录树
+	TreeKindCode  = "code"  // 函数目录树
+	TreeKindStory = "story" // 剧情目录树
+)
+
 // GameInfo 对应编辑器首屏读取的作品基础信息。
 type GameInfo struct {
-	ID                  int64  // 作品外部 ID
-	Resolution          string // 分辨率枚举
-	GameName            string // 简体名称
-	GameTraditionalName string // 繁体名称
-	GameEnglishName     string // 英文名称
-	GameLang            string // 默认语言
+	ID                  int64  `json:"id"`                  // 作品外部 ID
+	Resolution          string `json:"resolution"`          // 分辨率枚举
+	GameName            string `json:"gameName"`            // 简体名称
+	GameTraditionalName string `json:"gameTraditionalName"` // 繁体名称
+	GameEnglishName     string `json:"gameEnglishName"`     // 英文名称
+	GameLang            string `json:"gameLang"`            // 默认语言
 }
 
 // TeamLogin 表示当前用户进入作品后的团队身份。
 type TeamLogin struct {
-	Authority int  // 团队权限，0 为所有者或非团队态
-	Team      bool // 是否按团队成员流程进入
+	Authority int  `json:"authority"` // 团队权限，0 为所有者或非团队态
+	Team      bool `json:"team"`      // 是否按团队成员流程进入
 }
 
 // Font 代表前端可加载的一条字体资源。
 type Font struct {
-	Name string // 字体文件名
-	URL  string // 字体资源地址
+	Name string `json:"name"` // 字体文件名
+	URL  string `json:"url"`  // 字体资源地址
 }
 
 // BootstrapStore 只包含当前首批接口所需的最小读能力。
@@ -37,4 +43,7 @@ type BootstrapStore interface {
 	GetGameInfo(ctx context.Context, gameID string) (GameInfo, error)
 	GetTeamLogin(ctx context.Context, gameID string, userID string) (TeamLogin, error)
 	ListFonts(ctx context.Context) ([]Font, error)
+	GetTreeDocument(ctx context.Context, gameID string, treeKind string) (string, error)
+	GetNodeContent(ctx context.Context, nodeID string, contentKind string) (string, bool, error)
+	ListUINodeContents(ctx context.Context, gameID string, ids []string) (map[string]string, error)
 }

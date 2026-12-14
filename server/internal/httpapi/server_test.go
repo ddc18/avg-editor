@@ -41,6 +41,15 @@ func TestGameGetInfoReturnsJSONString(t *testing.T) {
 	var dataString string // 被二次包装的 JSON 文本
 	mustDecodeJSON(t, envelope.Data, &dataString)
 
+	var raw map[string]any // 原始 JSON 键值
+	mustDecodeJSON(t, []byte(dataString), &raw)
+	if _, ok := raw["id"]; !ok {
+		t.Fatalf("expected json key %q in game info payload", "id")
+	}
+	if _, ok := raw["resolution"]; !ok {
+		t.Fatalf("expected json key %q in game info payload", "resolution")
+	}
+
 	var game storage.GameInfo // 作品基础信息
 	mustDecodeJSON(t, []byte(dataString), &game)
 	if game.ID != 1001 {
@@ -76,6 +85,12 @@ func TestFontQueryListReturnsJSONString(t *testing.T) {
 	var dataString string // 被二次包装的 JSON 文本
 	mustDecodeJSON(t, envelope.Data, &dataString)
 
+	var raw []map[string]any // 原始 JSON 键值
+	mustDecodeJSON(t, []byte(dataString), &raw)
+	if len(raw) == 0 || raw[0]["name"] == nil || raw[0]["url"] == nil {
+		t.Fatalf("expected lowercase json keys in font payload")
+	}
+
 	var fonts []storage.Font // 字体列表
 	mustDecodeJSON(t, []byte(dataString), &fonts)
 	if len(fonts) != 2 {
@@ -106,6 +121,15 @@ func TestTeamLoginReturnsObject(t *testing.T) {
 	mustDecodeJSON(t, recorder.Body.Bytes(), &envelope)
 	if !envelope.Success {
 		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var raw map[string]any // 原始 JSON 键值
+	mustDecodeJSON(t, envelope.Data, &raw)
+	if _, ok := raw["authority"]; !ok {
+		t.Fatalf("expected json key %q in team login payload", "authority")
+	}
+	if _, ok := raw["team"]; !ok {
+		t.Fatalf("expected json key %q in team login payload", "team")
 	}
 
 	var teamLogin storage.TeamLogin // 团队登录态
@@ -141,6 +165,147 @@ func TestGameGetInfoMapsMissingGameToBusinessError(t *testing.T) {
 	}
 }
 
+// TestTeamUnlockReturnsSuccessEnvelope 验证解锁接口返回成功壳子。
+func TestTeamUnlockReturnsSuccessEnvelope(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	body := bytes.NewBufferString(`{"gameId":"1001","target":"local-user","topic":"var"}`)
+	req := httptest.NewRequest(http.MethodPost, "/team/unlock", body)
+	req.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+
+	server.Handler().ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("unexpected status code: got %d want %d", recorder.Code, http.StatusOK)
+	}
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, recorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var unlockData string // 当前阶段用空字符串表示无额外业务负载
+	mustDecodeJSON(t, envelope.Data, &unlockData)
+	if unlockData != "" {
+		t.Fatalf("unexpected unlock data: got %q want empty string", unlockData)
+	}
+}
+
+// TestStoryQueryListReturnsJSONString 验证剧情树按 JSON 字符串返回。
+func TestStoryQueryListReturnsJSONString(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	req := httptest.NewRequest(http.MethodGet, "/story/queryList?gameId=1001", nil)
+	recorder := httptest.NewRecorder()
+
+	server.Handler().ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("unexpected status code: got %d want %d", recorder.Code, http.StatusOK)
+	}
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, recorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var dataString string // 被二次包装的 JSON 文本
+	mustDecodeJSON(t, envelope.Data, &dataString)
+
+	var raw []map[string]any // 原始剧情树
+	mustDecodeJSON(t, []byte(dataString), &raw)
+	if len(raw) == 0 || raw[0]["key"] != "0-0" {
+		t.Fatalf("unexpected story tree payload: %s", dataString)
+	}
+}
+
+// TestUIQueryReturnsJSONString 验证单个 UI 详情按 JSON 字符串返回。
+func TestUIQueryReturnsJSONString(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	req := httptest.NewRequest(http.MethodGet, "/ui/query?id=ui-cover-1001", nil)
+	recorder := httptest.NewRecorder()
+
+	server.Handler().ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("unexpected status code: got %d want %d", recorder.Code, http.StatusOK)
+	}
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, recorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var dataString string // 被二次包装的 JSON 文本
+	mustDecodeJSON(t, envelope.Data, &dataString)
+
+	var raw map[string]any // 原始 UI 详情对象
+	mustDecodeJSON(t, []byte(dataString), &raw)
+	if raw["data"] == nil {
+		t.Fatalf("expected ui payload to contain data field")
+	}
+}
+
+// TestCodeQueryReturnsPlainString 验证函数详情返回原文字符串。
+func TestCodeQueryReturnsPlainString(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	req := httptest.NewRequest(http.MethodGet, "/code/query?id=code-1001", nil)
+	recorder := httptest.NewRecorder()
+
+	server.Handler().ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("unexpected status code: got %d want %d", recorder.Code, http.StatusOK)
+	}
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, recorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var codeText string // 函数原文
+	mustDecodeJSON(t, envelope.Data, &codeText)
+	if codeText == "" {
+		t.Fatalf("expected non-empty code payload")
+	}
+}
+
+// TestUIBatchQueryReturnsObject 验证 UI 批量查询返回按 id 索引的对象。
+func TestUIBatchQueryReturnsObject(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	req := httptest.NewRequest(http.MethodGet, "/ui/batchQuery?gameId=1001&ids=ui-cover-1001,ui-missing", nil)
+	recorder := httptest.NewRecorder()
+
+	server.Handler().ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("unexpected status code: got %d want %d", recorder.Code, http.StatusOK)
+	}
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, recorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var data map[string]string // UI 批量映射
+	mustDecodeJSON(t, envelope.Data, &data)
+	if data["ui-cover-1001"] == "" {
+		t.Fatalf("expected batch query to contain ui-cover-1001")
+	}
+	if _, ok := data["ui-missing"]; ok {
+		t.Fatalf("expected batch query to skip missing id")
+	}
+}
+
 // newTestServer 构造一份只服务当前 3 个接口的测试实例。
 func newTestServer() *Server {
 	store := memory.NewStore(memory.Seed{
@@ -170,6 +335,30 @@ func newTestServer() *Server {
 			{
 				Name: "FZLanTingHei.ttf", // 第二条样本字体
 				URL:  "https://example.com/fonts/FZLanTingHei.ttf",
+			},
+		},
+		Trees: map[string]map[string]string{
+			"1001": {
+				storage.TreeKindUI:    `[{"key":"0-0","title":"基础UI","children":[{"key":"0-0-0","title":"基础界面","children":[{"key":"ui-cover-1001","title":"封面"},{"key":"ui-record-1001","title":"存档"},{"key":"ui-review-1001","title":"回顾"},{"key":"ui-setup-1001","title":"设置"},{"key":"ui-menu-1001","title":"菜单"}]}]},{"key":"0-1","title":"高级UI","children":[]},{"key":"0-2","title":"对话框","children":[]},{"key":"0-3","title":"视频分支界面","children":[]}]`,
+				storage.TreeKindCode:  `[{"key":"0-0","title":"函数","children":[{"key":"code-1001","title":"function1"}]}]`,
+				storage.TreeKindStory: `[{"key":"0-0","title":"剧情","children":[{"key":"story-1001","title":"剧情1"}]}]`,
+			},
+		},
+		Contents: map[string]memory.SeedContent{
+			"ui-cover-1001": {
+				GameID: "1001", // 所属作品
+				Kind:   storage.TreeKindUI,
+				Data:   `{"data":{"bgImg":{"height":720,"width":1280,"name":"","url":"","id":"","x":0,"y":0,"h":720,"w":1280}}}`,
+			},
+			"code-1001": {
+				GameID: "1001", // 所属作品
+				Kind:   storage.TreeKindCode,
+				Data:   "// demo code\nreturn true",
+			},
+			"story-1001": {
+				GameID: "1001", // 所属作品
+				Kind:   storage.TreeKindStory,
+				Data:   "// demo story\nshowDialog(\"hello\")",
 			},
 		},
 	})
