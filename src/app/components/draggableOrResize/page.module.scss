@@ -1,0 +1,68 @@
+  .myBox {
+    position: absolute;
+    z-index: 99999999;
+    top: 50%;
+    left: 50%;
+
+    .myHandleBox {
+      width: 100%;
+      height: 100%;
+    }
+    .handleBox {
+      width: 100%;
+      height: 100%;
+      cursor: move;
+    }
+    .handleCurrent{
+      --DraggableorResize-rotate: 0deg;
+      &::after {
+        transform: rotate(var(--DraggableorResize-rotate));
+        content: '';
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        background: linear-gradient(to right, $defaultTitleColor 2px, rgba(0, 0, 0, 0) 2px), 
+                    linear-gradient(to bottom, $defaultTitleColor 2px, rgba(0, 0, 0, 0) 2px), 
+                    linear-gradient(to left, $defaultTitleColor 2px, rgba(0, 0, 0, 0) 2px),
+                    linear-gradient(to top, $defaultTitleColor 2px, rgba(0, 0, 0, 0) 2px);
+      }
+    }
+    :global .react-resizable-handle {
+      display: block;
+      padding: 0;
+      margin-top: -10px;
+      margin-left: -10px;
+      width: 16px;
+      height: 16px;
+      background-color: $defaultTitleColor;
+      transform: none;
+      background-image: none;
+    }
+    :global .react-resizable-handle-ne,
+    :global .react-resizable-handle-e,
+    :global .react-resizable-handle-se {
+      margin-right: -10px;
+    }
+    :global .react-resizable-handle-se,
+    :global .react-resizable-handle-s,
+    :global .react-resizable-handle-sw {
+      margin-bottom: -10px;
+    }
+  }
+
+
+.dragResizeRotateBox {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 0;
+  height: 0;
+
+  .dragResizeRotateContent {
+    position: absolute;
+  }
+
+  
+}

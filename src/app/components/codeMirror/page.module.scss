@@ -1,0 +1,70 @@
+.codeBox {
+  height: 100%;
+  .codeMirrorBox {
+    padding-left: 6px;
+    :global .cm-editor .cm-gutters {
+      position: relative;
+      .cm-custom-gutter {
+        position: absolute;
+        top: 0;
+        left: 2px;
+        order: 1;
+        .custom-marker {
+
+          cursor: pointer;
+          // color: $defaultColor;
+        }
+      }
+      .cm-lineNumbers {
+        margin-left: 16px;
+        order: 2;
+      }
+      .cm-foldGutter {
+        order: 3;
+      }
+    }
+  }
+  .bottom {
+    .left {
+      // width: 186px;
+      border-top: 1px solid #e8e8e8;
+      border-bottom: 1px solid #e8e8e8;
+      .searchBtn {
+        margin-top: 1px;
+        margin-left: 5px;
+      }
+      .commandsIcon {
+        margin-top: 1px;
+        margin-left: 5px;
+        font-size: 20px;
+      }
+      .redo {
+        transform: rotateY(180deg)
+      }
+    }
+    .icon {
+      margin-left: 5px;
+      line-height: 36px;
+      font-size: 20px;
+      cursor: pointer;
+    }
+    .icon.top {
+      transform: rotate(-90deg);
+    }
+    .icon.bottom {
+      transform: rotate(90deg);
+    }
+  }
+  .searchForm {
+    margin-bottom: -1px;
+    line-height: 32px;
+    padding: 10px;
+    // border-top: 1px solid #ddd;
+  }
+  .allPlotBox {
+    height: 300px;
+    :global .ant-table-tbody > tr > td {
+      cursor: pointer; /* 改变鼠标样式为指针 */
+    }
+  }
+}

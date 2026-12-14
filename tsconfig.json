@@ -1,0 +1,44 @@
+{
+  "compilerOptions": {
+    "lib": [
+      "dom",
+      "dom.iterable",
+      "esnext"
+    ],
+    // 只有在使用 "--downlevelIteration" 标志或 "--target" 为 "es2015" 或更高版本时，才能循环访问类型“RegExpStringIterator<RegExpExecArray>”问题  index.ts的tagFormatArr方法
+    "target": "es5", // 或其他你需要的目标版本
+    "downlevelIteration": true,
+    "allowJs": true,
+    "skipLibCheck": true,
+    "strict": true,
+    "noEmit": true,
+    "esModuleInterop": true,
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "jsx": "preserve",
+    "incremental": true,
+    "plugins": [
+      {
+        "name": "next"
+      }
+    ],
+    "paths": {
+      "@/*": [
+        "./src/*"
+      ]
+    }
+  },
+  "include": [
+    "next-env.d.ts",
+    "**/*.ts",
+    "**/*.tsx",
+    ".next/types/**/*.ts",
+    "editor/types/**/*.ts",
+    "editor-web/types/**/*.ts"
+  ],
+  "exclude": [
+    "node_modules"
+  ]
+}

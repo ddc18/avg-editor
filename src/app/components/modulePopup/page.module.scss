@@ -1,0 +1,1182 @@
+.modalContent {
+  :global .ant-input-number-affix-wrapper input.ant-input-number-input {
+    padding: 4px 45px 4px 0;
+  }
+  .subTitle {
+    margin-bottom: 20px;
+    height: 40px;
+    line-height: 40px;
+    border-bottom: 1px solid #eeeeee;
+    span {
+      padding-left: 8px;
+      border-left: 2px solid $defaultTitleColor;
+    }
+  }
+  .iconI {
+    color: red;
+  }
+  .defaultSelect {
+    width: 150px;
+  }
+  .smallSelect {
+    width: 76px;
+  }
+  .largeSelect {
+    width: 240px;
+  }
+  .myInput {
+    margin-right: 11px;
+  }
+  .smallInput {
+    width: 108px;
+  }
+  .defaultInput {
+    width: 231px;
+  }
+  .largeInput {
+    width: 250px;
+  }
+  .smallSlider {
+    margin-right: 10px;
+    width: 100px;
+  }
+  .durationInput {
+    width: 100%;
+  }
+  .label {
+    margin-left: 10px;
+  }
+  .myFormItem {
+    margin-bottom: 20px;
+    .label {
+      text-align: right;
+      width: 70px;
+    }
+    .defaultInput {
+      width: 254px;
+    }
+    .btnBgBox {
+      position: relative;
+      width: 128px;
+      height: 72px;
+      background: url('~/public/images/bg.jpeg');
+      background-size: 128px 72px;
+      overflow: hidden;
+      .imgBox {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+        transform: translate(-50%, -50%);
+        // background-size: 128px ;
+      }
+    }
+    .btnBgInfo {
+      margin-left: 12px;
+      width: 100px;
+      .size {
+        font-size: 12px;
+        color: #999999;
+        // margin: 1px 0;
+      }
+    }
+  }
+  .myFormItem:nth-child(2) {
+    margin: '10px 0'
+  }
+  .leftAlign {
+    :global .DraftEditor-root .public-DraftStyleDefault-ltr {
+      text-align: left;
+    }
+  }
+  .centerAlign {
+    :global .DraftEditor-root .public-DraftStyleDefault-ltr {
+      text-align: center;
+    }
+  }
+  .rightAlign {
+    :global .DraftEditor-root .public-DraftStyleDefault-ltr {
+      text-align: right;
+    }
+  }
+  .richTextItemView {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+  }
+  .colorPickerBox {
+    margin-left: 10px;
+    padding: 2px;
+    width: 50px;
+    height: 32px;
+    border: 1px solid #d9d9d9;
+    border-radius: 5px;
+  }
+  .colorPicker {
+    width: 100%;
+    height: 100%;
+    border-radius: 5px;
+  }
+}
+.loadingModal {
+  display: none;
+  position: fixed;
+  z-index: 99999;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  .mask {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background-color: rgba(0,0,0,0.4);
+  }
+  .content {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+  }
+}
+.loadingActive {
+  display: block;
+}
+.releaseModalContent {
+  p {
+    margin: 20px 0;
+    color: #999999;
+  }
+  .left {
+    font-size: 40px;
+    color: $defaultColor;
+    margin-right: 10px;
+  }
+  .right {
+    font-size: 20px;
+    p {
+      font-size: 14px;
+      margin: 0;
+    }
+  }
+  .betaBox {
+    position: relative;
+    margin: 20px 0;
+    .myInput {
+      width: 350px;
+    }
+    .myInput2 {
+      width: 100px;
+    }
+    .btnCopy {
+      position: absolute;
+      right: 30px;
+      bottom: 0;
+    }
+  }
+}
+.flexContent {
+  padding-top: 10px;
+  .left {
+    width: 660px;
+    padding-right: 20px;
+    border-right: 1px solid #d9d9d9;
+    .previewContainer {
+      position: relative;
+      margin-bottom: 20px;
+      width: 640px;
+      height: 360px;
+      .previewBox {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 1280px;
+        height: 720px;
+        transform: scale(.5);
+        transform-origin: top left;
+        background: url('~/public/images/bg.jpeg');
+        background-size: 1280px 720px;
+        overflow: hidden;
+        &.show {
+          display: block;
+        }
+      }
+      .controlPreview {
+        position: absolute;
+        bottom: -30px;
+        right: 0;
+        color: $styleSpan;
+        .myCheckbox {
+          margin-right: 5px;
+        }
+      }
+    }
+    .controlView {
+      position: absolute;
+      top: 0;
+      left: 0;
+      margin-bottom: 20px;
+      width: 640px;
+      height: 360px;
+      background: url('~/public/images/bg.jpeg');
+      background-size: 640px 360px;
+      overflow: hidden;
+    }
+    .editorBg {
+      line-height: 32px;
+      margin-top: 10px;
+      .volumeName {
+        width: 110px;
+        position: relative;
+        .delIcon{
+          display: none;
+        }
+        &:hover{
+          .delIcon{
+            display: block;
+          }
+        }
+        
+      }
+      .radioItem {
+        margin: 6px 5px;
+        width: 20px;
+        height: 20px;
+        border: 1px solid #eeeeee;
+        border-radius: 5px;
+        cursor: pointer;
+      }
+      .radioItemActive {
+        border: 1px solid $defaultColor;
+      }
+      .radioItem1 {
+        background-color: #ffffff;
+      }
+      .radioItem2 {
+        background-color: #000000;
+      }
+    }
+  }
+  .setUpLeft {
+    position: relative;
+    flex: 1;
+    width: 0;
+    margin-right: 20px;
+  }
+  .setUpRight {
+    width: 0;
+    position: relative;
+    flex: 1;
+  }
+  .right {
+    padding-left: 20px;
+    flex: 1;
+    width: 0;
+  }
+  .groupTip {
+    // justify-content: center;
+    .tip {
+      flex: 1;
+      text-align: center;
+    }
+  }
+  .placeholder {
+    height: 32px;
+  }
+}
+.picContent {
+  .imageName {
+    width: 220px;
+    line-height: 32px;
+  }
+  .defaultSelect {
+    margin: 0;
+    width: 230px;
+  }
+}
+.textBoxContent {
+  .placeholderText {
+    color: #999999;
+  }
+}
+.addBtnContent {
+  .defaultSelect {
+    width: 231px;
+  }
+  .largeSelect {
+    width: 250px;
+  }
+  .btnText {
+    text-align: center;
+  }
+  .editorBox {
+    border: 1px solid #c5c5c5;
+    border-radius: 2px;
+    width: 250px;
+    max-height: 70px;
+    padding: 3px 7px;
+    background: url('~/public/images/bg2.jpeg');
+    background-size: cover;
+    overflow: hidden;
+  }
+  .soundName {
+    padding-right: 5px;
+    width: 208px;
+  }
+}
+.inputContent {
+  // .controlView {
+    .myViewInput {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 100%;
+      margin-top: -10px;
+    }
+    .myViewBtn {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      background-size: cover;
+    }
+  // }
+  .right {
+    max-height: 695px;
+    overflow-y: auto;
+    .label {
+      margin-left: 50px;
+    }
+  }
+  .defaultSelect {
+    width: 100px;
+  }
+  .defaultInput {
+    width: 206px;
+  }
+  .smallInput {
+    width: 97px;
+  }
+  .dataBox {
+    margin-left: 10px;
+    width: 146px;
+  }
+  .spacing {
+    height: 47px;
+  }
+  .largeSpacing {
+    height: 87px;
+  }
+  .tipP {
+    margin-left: 50px;
+    margin-bottom: 20px;
+    font-size: 12px;
+    color: #999999;
+  }
+}
+.selectVarContent {
+  .left {
+    width: 130px;
+    background-color: #eeeeee;
+    .groupList {
+      height: 300px;
+      overflow-y: auto;
+      .item {
+        padding: 5px 15px;
+        cursor: pointer;
+      }
+      .item:hover {
+        color: $defaultColor;
+      }
+    }
+    .groupActive {
+      border-left: 2px solid $defaultColor;
+      background-color: #ffffff;
+    }
+  }
+  .right {
+    flex: 1;
+    // height: 300px;
+    // overflow-y: auto;
+    .itemList {
+      height: 300px;
+      overflow-y: auto;
+      .item {
+        text-align: center;
+        padding: 5px 0;
+        cursor: pointer;
+      }
+      .item:hover {
+        color: $defaultColor;
+      }
+      .item:nth-child(2n + 1) {
+        background-color: #f8f8f8;
+      }
+    }
+  }
+}
+.selectArrContent {
+  .right {
+    .itemList {
+      height: 240px;
+    }
+  }
+  .controlBox {
+    .tipInfo {
+      p {
+        margin: 10px 0 10px 5px;
+        font-size: 12px;
+        color: #999999;
+      }
+    }
+  }
+}
+.varOperationContent {
+  margin: 20px;
+  height: 300px;
+  overflow-y: auto;
+  .item {
+    margin-bottom: 10px;
+    .placeholderBtn {
+      color: $defaultTitleColor;
+    }
+    .valueTypeSelect {
+      width: 100px;
+    }
+    .valueText {
+      width: 200px;
+    }
+    .operation {
+      width: 100px;
+      text-align: left;
+    }
+  }
+}
+.funOperationContent {
+  height: 280px;
+  .myFormItem {
+    .label {
+      line-height: 32px;
+    }
+  }
+  .defaultSelect {
+    margin: 0;
+    width: 250px;
+  }
+  .defaultCheckbox {
+    margin-top: 10px;
+  }
+  .itemList {
+    padding-left: 78px;
+    p {
+      margin: 20px 0 10px 0;
+      color: #aaaaaa;
+    }
+    .go {
+      padding: 0 10px;
+    }
+    .conditionItem {
+      display: none;
+      max-height: 280px;
+      overflow-y: auto;
+      .countArrItem {
+        margin-bottom: 10px;
+      }
+      .iconGroup {
+        font-size: 16px;
+        line-height: 32px;
+        .icon {
+          margin: 0 10px;
+        }
+      }
+    }
+    .itemActive {
+      display: block;
+    }
+  }
+}
+.addConditionContent {
+  margin: 20px 0;
+  height: 300px;
+  overflow-y: auto;
+  .defaultBtn {
+    width: 280px;
+  }
+  .smallBtn {
+    margin: 0 10px;
+  }
+  .defaultIcon {
+    margin-left: 10px;
+    font-size: 16px;
+    cursor: pointer;
+  }
+}
+.setConditionContent {
+  .defaultSelect {
+    width: 245px;
+  }
+  .top {
+    padding: 10px;
+    background-color: #eeeeee;
+  }
+  .conditionListBox {
+    padding-bottom: 10px;
+    height: 300px;
+    overflow-y: auto;
+    .conditionList {
+      padding: 10px 0;
+      width: 100%;
+      .subTitle {
+        margin-right: 10px;
+      }
+      .childItem {
+        margin: 10px 0;
+        padding-left: 43px;
+        .smallSelect {
+          width: 84px;
+        }
+        .defaultValue {
+          width: 160px;
+        }
+        .operatorSelect {
+          margin: 0 10px;
+          width: 66px;
+        }
+      }
+      .deleteIcon {
+        font-size: 16px;
+        margin-left: 10px;
+        color: $defaultTitleColor;
+        cursor: pointer;
+      }
+    }
+  }
+}
+.functionContent {
+  margin: 10px 0;
+  .formItem {
+    p {
+      line-height: 32px;
+      margin-bottom: 5px;
+    }
+    .th {
+      color: #999999;
+      .thTitle {
+        width: 130px;
+      }
+    }
+    .errorTip {
+      display: none;
+      font-size: 12px;
+      line-height: 20px;
+      color: red;
+    }
+    .errorTipShow {
+      display: block;
+    }
+    .itemList {
+      max-height: 200px;
+      overflow-y: auto;
+      .item {
+        margin: 10px 0;
+        .operator {
+          margin: 0 6px;
+        }
+        .deleteIcon {
+          margin-left: 10px;
+          font-size: 16px;
+        }
+        .errorInput {
+          border: 1px solid #fa6d8f;
+        }
+      }
+    }
+  }
+  .handleTypeBox {
+    line-height: 32px;
+  }
+}
+.dialogsContent {
+  .defaultSelect {
+    margin: 0;
+    width: 160px;
+  }
+  .smallSelect {
+    width: 135px;
+  }
+  .fontSizeInput {
+    margin-left: 10px;
+  }
+  .richTextBox {
+
+    .control {
+      height: 45px;
+      line-height: 45px;
+      background-color: #fafafa;
+      border-top-left-radius: 6px;
+      border-top-right-radius: 6px;
+      border-top: 1px solid #d9d9d9;
+      border-left: 1px solid #d9d9d9;
+      border-right: 1px solid #d9d9d9;
+      user-select: none;
+      .item {
+        flex: 1;
+        padding: 0 10px;
+        border-right: 1px solid #d9d9d9;
+        .label {
+          margin-right: 5px;
+        }
+        .defaultBtn {
+          margin-top: 6px;
+          width: 150px;
+        }
+        .addVar {
+          margin-top: 6px;
+          color: $defaultColor;
+        }
+      }
+      .item:last-child {
+        border-right: 0;
+      }
+      
+    }
+    .contentBox {
+      width: 100%;
+      height: 160px;
+      border: 1px solid #d9d9d9;
+      border-bottom-left-radius: 6px;
+      border-bottom-right-radius: 6px;
+    }
+    
+  }
+  .right {
+    max-height: 580px;
+    overflow-y: auto;
+    .myFormItem {
+      margin: 10px 0;
+      .defaultCheckout {
+        margin-left: 20px;
+      }
+    }
+    .roleHeadImgName {
+      width: 176px;
+      padding: 0 5px;
+      line-height: 32px;
+    }
+    .emptyLabelItem {
+      padding-left: 78px;
+    }
+  }
+  
+}
+.insertPlotContent {
+  padding: 0 30px;
+  .myBtn {
+    width: 200px;
+  }
+  .defaultSelect {
+    width: 200px;
+  }
+}
+.plotTreeContent {
+  .content {
+    margin: 20px 0;
+    height: 350px;
+    overflow-y: auto;
+  }
+  .treeIcon {
+    margin-right: 5px;
+    font-size: 16px;
+    color: #7ac6e9;
+  }
+}
+.whileContent {
+  padding: 20px 0;
+  .defaultBtn {
+    width: 250px;
+  }
+}
+.chagneLayerContent {
+  height: 464px;
+  .left {
+    padding: 15px;
+    background: #f2f2f2;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    .searchBox {
+      margin: 10px 0 1px 0;
+      padding: 10px;
+      background: #ffffff;
+    }
+    .itemList {
+      padding: 10px 0;
+      background: #ffffff;
+      height: 315px;
+      overflow-y: auto;
+      .item {
+        width: 242px;
+        padding-left: 10px;
+        height: 30px;
+        line-height: 30px;
+        cursor: pointer;
+      }
+      .item:hover {
+        color: #ffffff;
+        background: $hoverColor;
+      }
+      .itemActive {
+        color: #ffffff;
+        background: $defaultColor;
+      }
+    }
+  }
+  .right {
+    width: 680px;
+    padding: 0 20px;
+    .tips {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      width: 100%;
+      height: 30px;
+      line-height: 30px;
+      text-align: center;
+      background: #ffffff;
+      opacity: .6;
+    }
+    .formBox {
+      margin: 20px 0;
+      .formItem {
+        flex: 1;
+        .label {
+          padding-right: 10px;
+          font-weight: bold;
+          line-height: 32px;
+        }
+        .defaultInput {
+          width: 230px;
+        }
+      }
+    }
+  }
+}
+.NumericalBarContent {
+  .imageName {
+    padding-left: 5px;
+    width: 142px;
+    line-height: 32px;
+  }
+  .myBtn {
+    padding: 0 5px;
+    width: 170px;
+  }
+  .smallSelect {
+    width: 85px;
+  }
+}
+.optionsGroupContent {
+  :global .draggableBox .DraftEditor-root .public-DraftStyleDefault-ltr {
+    text-align: center;
+    white-space: nowrap;
+  }
+  .scrollLeft {
+    width: 650px;
+    height: 305px;
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
+  .defaultSelect {
+    width: 210px;
+  }
+  .myLinkBtn {
+    margin-left: 100px;
+    padding: 0 5px;
+    height: 24px;
+    // line-height: 24px;
+  }
+  .smallInput {
+    width: 100px;
+  }
+  .defaultInput {
+    width: 213px;
+  }
+  .left {
+    .controlView {
+      text-align: center;
+    }
+  }
+  .right {
+    height: 746px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    .smallInput {
+      width: 99px;
+    }
+    .colorPickerBox {
+      margin-right: 10px;
+      padding: 2px;
+      width: 50px;
+      height: 32px;
+      border: 1px solid #d9d9d9;
+      border-radius: 5px;
+    }
+    .colorPicker {
+      width: 100%;
+      height: 100%;
+      border-radius: 5px;
+    }
+  }
+  .styleBox {
+    width: 540px;
+    user-select: none;
+    line-height: 24px;
+    overflow-x: auto;
+    .styleItem {
+      margin: 0 5px;
+      color: $styleSpan;
+      cursor: pointer;
+    }
+    .styleActive {
+      color: $defaultColor;
+    }
+  }
+  .myFormItem {
+    margin-bottom: 10px;
+    .label {
+      width: 108px;
+      margin-left: 0;
+      line-height: 32px;
+    }
+    .btnBgBox {
+      width: 111px;
+      height: 72px;
+    }
+    .myBtn {
+      width: 140px;
+      padding: 0 10px;
+    }
+    .smallSelect {
+      width: 150px;
+    }
+  }
+  .optionMyFormItem {
+    overflow: hidden;
+    .label {
+      margin-top: 26px;
+      float: left;
+    }
+  }
+}
+.buyGoodsContent {
+  .goodName {
+    width: 180px;
+    line-height: 32px;
+    text-decoration: underline;
+  }
+}
+.bindGoodsContent {
+  height: 400px;
+  overflow-y: auto;
+}
+.handleUIContent {
+  .uiId {
+    line-height: 32px;
+    padding-left: 10px;
+  }
+}
+.globalMusicContent {
+  .resourceName {
+    padding-left: 10px;
+    line-height: 32px;
+  }
+  .eventBox {
+    .infoText {
+      margin: 10px 0;
+    }
+    .addBtn {
+      margin-bottom: 10px;
+    }
+    .eventList {
+      max-height: 460px;
+      overflow-y: auto;
+      .eventItem {
+        margin-bottom: 10px;
+        padding: 10px 10px 0 10px;
+        border: 1px solid #dddddd;
+        border-radius: 6px;
+        :global .ant-form-item {
+          margin-bottom: 8px;
+        }
+        .left {
+          width: 260px;
+          .timeInput {
+            width: 100%;
+          }
+          .eventSelect {
+            width: 100%;
+          }
+        }
+      }
+      .deleteIcon {
+        margin-top: 5px;
+        font-size: 20px;
+        cursor: pointer;
+      }
+    }
+  }
+}
+.delAudioContent,
+.handleVolumeContent {
+  height: 400px;
+  .left {
+    padding: 15px;
+    background: #f2f2f2;
+    display: flex;
+    flex-direction: column;
+  }
+}
+.handleVolumeContent {
+  .left {
+    width: 272px;
+    height: 462px;
+  }
+  .radioBox {
+    margin-top: 10px;
+  }
+}
+
+.varDisplayContent {
+  .varListItem {
+    margin-bottom: 10px;
+    .placeholderBtn {
+      color: $defaultTitleColor;
+    };
+  }
+}
+.actControlPreview {
+  padding: 5px 0;
+  color: rgb(153, 153, 153);
+
+  .myCheckbox {
+    margin-right: 5px;
+  }
+}
+.uiCreateParticleModal {
+  .tipsBox {
+    position: absolute;
+    top: 50%;
+    right: -12px;
+    transform: translate(100%, -50%);
+    display: flex;
+
+    &:hover {
+      .styleTips {
+        display: flex;
+      }
+    }
+  }
+
+  .tipsIcon {
+    padding-left: 0 !important;
+    border-left: none !important;
+    color: #E2E2E2;
+    font-size: 20px;
+  }
+
+  .styleTips {
+    display: none;
+    position: absolute;
+    box-sizing: border-box;
+    width: 420px;
+    bottom: 0;
+    transform: translateY(100%);
+    border-radius: 8px;
+    background: #fff;
+    padding: 20px;
+    box-shadow: 0px 0px 8px 0px rgba($color: #000000, $alpha: 0.26);
+    font-size: 14px;
+    line-height: 22px;
+    flex-wrap: wrap;
+    align-content: flex-start;
+
+    span {
+      border-left: none !important;
+      width: calc(100% - 288px);
+      box-sizing: border-box;
+      text-align: justify;
+      text-align-last: justify;
+      padding: 0 15px;
+      color: #4C4C4C;
+    }
+
+    p {
+      width: 288px;
+      color: #717171;
+      position: relative;
+
+      &::before {
+        content: '';
+        width: 3px;
+        height: 3px;
+        background: #4C4C4C;
+        position: absolute;
+        top: 9px;
+        left: -87px;
+        border-radius: 50%;
+      }
+
+      &::after {
+        content: '：';
+        position: absolute;
+        top: 0px;
+        left: -10px;
+        color: #4C4C4C;
+      }
+    }
+  }
+
+  .particleImgBox {
+    width: 220px;
+    height: 130px;
+    border: 1px solid #C4C4C4;
+    border-radius: 8px;
+    overflow: hidden;
+    background: url('~/public/images/bg.jpeg') no-repeat center/cover;
+    position: relative;
+
+    img {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+  }
+
+  .imgName {
+    font-size: 14px;
+    width: 100%;
+
+    &:not(:first-child) {
+      color: #A2A2A2;
+    }
+  }
+}
+
+.spineOptionsModal{
+  .animateTag{
+    height: 50px;
+    line-height: 50px;
+    width: calc(25% - 12px);
+    font-size: 16px;
+    cursor: pointer;
+    position: relative;
+    text-align: center;
+    transition: unset; // Prevent element from shaking after drag
+    box-sizing: border-box;
+  }
+}
+.autoPlayContent {
+  .right {
+    max-height: 742px;
+    overflow-y: auto;
+  }
+  .editorBox {
+    border: 1px solid #c5c5c5;
+    border-radius: 2px;
+    max-height: 70px;
+    background: url('~/public/images/bg2.jpeg');
+    background-size: cover;
+    overflow: hidden;
+  }
+}
+
+.specialSlider{
+  .btnBgBox {
+    position: relative;
+    width: 128px;
+    height: 72px;
+    background: url('~/public/images/bg.jpeg');
+    background-size: 128px 72px;
+    overflow: hidden;
+
+    .imgBox {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      transform: translate(-50%, -50%);
+      // background-size: 128px ;
+    }
+  }
+
+  .btnBgInfo {
+    margin-left: 12px;
+    width: 100px;
+
+    .size {
+      font-size: 12px;
+      color: #999999;
+      // margin: 1px 0;
+    }
+
+    .name {
+      word-break: break-all;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+  }
+  .right{
+    overflow: hidden auto;
+    max-height: 560px;
+  }
+}
+.createChatContent .smallInput { width: 102px; }
+
+.delIcon{
+  position: absolute;
+  top: 50%;
+  right: 5px;
+  transform: translateY(-50%);
+  cursor: pointer;
+  // padding-left: 5px;
+  background: #fff;
+  border-radius: 50%;
+  &:hover{
+    color:$defaultTitleColor
+  }
+}
+.createMessageContent {
+  height: 720px;
+  .right {
+    height: 720px;
+    overflow-y: auto;
+  }
+}
+.createShapeContent {
+  .previewContainer {
+    position: relative;
+    .previewContent {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: var(--game-width);
+      height: var(--game-height);
+      --previewBox-scale:0;
+      transform: translate(-50%,-50%) scale(var(--previewBox-scale));
+      background: url('~/public/images/bg.jpeg');
+      background-size: cover;
+      overflow: hidden;
+    }
+  }
+}

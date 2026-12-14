@@ -1,0 +1,138 @@
+.uiDraggable {
+    position: relative;
+
+    &.draggable {
+        cursor: move;
+
+        &::after {
+            background: linear-gradient(to right, $defaultTitleColor 1px, rgba(0, 0, 0, 0) 1px),
+                linear-gradient(to bottom, $defaultTitleColor 1px, rgba(0, 0, 0, 0) 1px),
+                linear-gradient(to left, $defaultTitleColor 1px, rgba(0, 0, 0, 0) 1px),
+                linear-gradient(to top, $defaultTitleColor 1px, rgba(0, 0, 0, 0) 1px);
+        }
+    }
+
+    &::after {
+        pointer-events: none;
+        content: '';
+        position: absolute;
+        width: 100%;
+        height: 100%;
+        top: 0;
+        left: 0;
+    }
+
+    &.innerControl {
+        outline: $defaultTitleColor 1px dashed;
+        cursor: auto;
+
+        &::after {
+            width: 0;
+            height: 0;
+        }
+    }
+
+    &>.uiResize {
+        line-height: 0;
+
+        &:not(.resizable) {
+            &:global(>.react-resizable-handle) {
+                display: none;
+            }
+        }
+
+        &.resizable {
+            // background-color: #8e9bdd;
+
+            &:global(>.react-resizable-handle) {
+                background-color: $defaultTitleColor;
+                padding: 0;
+                margin: 0;
+                width: 6px;
+                height: 6px;
+                transform: none;
+                background-image: none;
+
+                &:global(.react-resizable-handle-n),
+                &:global(.react-resizable-handle-ne),
+                &:global(.react-resizable-handle-nw) {
+                    top: -4px;
+                    bottom: auto;
+                }
+
+                &:global(.react-resizable-handle-s),
+                &:global(.react-resizable-handle-se),
+                &:global(.react-resizable-handle-sw) {
+                    top: auto;
+                    bottom: -4px;
+                }
+
+                &:global(.react-resizable-handle-w),
+                &:global(.react-resizable-handle-nw),
+                &:global(.react-resizable-handle-sw) {
+                    left: -4px;
+                    right: auto;
+                }
+
+                &:global(.react-resizable-handle-e),
+                &:global(.react-resizable-handle-ne),
+                &:global(.react-resizable-handle-se) {
+                    left: auto;
+                    right: -4px;
+                }
+
+                &:global(.react-resizable-handle-e),
+                &:global(.react-resizable-handle-w) {
+                    top: 50%;
+                    transform: translateY(-50%);
+                }
+
+                &:global(.react-resizable-handle-n),
+                &:global(.react-resizable-handle-s) {
+                    left: 50%;
+                    transform: translateX(-50%);
+                }
+            }
+        }
+
+        &>.msgBlock {
+            position: absolute;
+            right: -10px;
+            transform: translateX(100%);
+            top: 0;
+            padding: 1px 5px;
+            background: rgba($color: #000000, $alpha: 0.7);
+            line-height: 1.5;
+            font-size: 13px;
+            color: #fff;
+            white-space: nowrap;
+        }
+
+    }
+
+
+    .holder {
+        width: 100%;
+        height: 100%;
+        position: absolute;
+        left: 0;
+        top: 0;
+        visibility: hidden;
+    }
+}
+
+.draggableOuterBox {
+    width: 0;
+    height: 0;
+    // transform: translate(640px, 360px);
+    position: relative;
+    left: 50%;
+    top: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    * {
+        user-select: none;
+    }
+}

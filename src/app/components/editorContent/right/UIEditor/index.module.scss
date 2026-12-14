@@ -1,0 +1,494 @@
+.uiEditor {
+    display: flex;
+    height: 100%;
+    position: relative;
+
+    .initLoading {
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 100%;
+        height: 100%;
+        background: #f9f9f9;
+    }
+
+    .loadingBlock {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+    }
+
+    .uiEditorLeft {
+        border-right: 1px solid #d9d9d9;
+        flex: 1;
+        width: 0;
+    }
+
+    .uiEditorRight {
+        width: 360px;
+        overflow: auto;
+    }
+}
+
+.canvas {
+    width: calc(var(--game-width) * var(--scroll-content-scale));
+    height: calc(var(--game-height) * var(--scroll-content-scale));
+
+    .backBox {
+        position: absolute;
+        box-shadow: 1px 0 5px 1px rgba(0, 0, 0, 0.9);
+        background: url('~/public/images/bg.jpeg');
+        background-size: cover;
+        height: inherit;
+        width: inherit;
+    }
+}
+
+
+.formView {
+    .topTitle {
+        height: 46px;
+        line-height: 46px;
+        justify-content: center;
+        background: #f8f8f8;
+        border-bottom: 1px solid #d9d9d9;
+        border-top-left-radius: 8px;
+        text-align: center;
+    }
+
+    .formItem {
+        border-bottom: 1px solid #d9d9d9;
+        padding: 10px 20px;
+        box-sizing: border-box;
+        width: 100%;
+
+        &:last-child {
+            border: none;
+        }
+    }
+
+    .tl {
+        white-space: nowrap;
+        color: #333;
+        margin-right: 12px;
+        font-weight: 700;
+    }
+
+    .recordStyleBlock {
+        // margin-right: 40px;
+        margin: 0 20px 20px;
+        cursor: pointer;
+
+        .recordStyleBox {
+            width: 128px;
+            height: 72px;
+            border: 1px solid #C5C5C5;
+            outline: 2px solid transparent;
+            background-color: #F9F9F9;
+
+            display: flex;
+            align-content: center;
+            justify-content: center;
+            flex-wrap: wrap;
+
+            &.active {
+                border-color: $defaultTitleColor;
+                outline-color: $defaultTitleColor;
+            }
+
+            &:global(.r2c2) {
+                .recordStyleItem {
+                    width: 40px;
+                    height: 22px;
+                    margin: 5px 10px;
+                }
+            }
+
+            &:global(.r2c3) {
+                .recordStyleItem {
+                    width: 30px;
+                    height: 22px;
+                    margin: 3px 5px;
+                }
+            }
+
+            &:global(.r2c4) {
+                .recordStyleItem {
+                    width: 22px;
+                    height: 22px;
+                    margin: 3px;
+                }
+            }
+
+            &:global(.r3c2) {
+                .recordStyleItem {
+                    width: 40px;
+                    height: 15px;
+                    margin: 3px 10px;
+                }
+            }
+
+            &:global(.r3c3) {
+                .recordStyleItem {
+                    width: 30px;
+                    height: 15px;
+                    margin: 2px 5px;
+                }
+            }
+
+            &:global(.r4c2) {
+                .recordStyleItem {
+                    width: 40px;
+                    height: 12px;
+                    margin: 2px 10px;
+                }
+            }
+
+            &.free {
+                position: relative;
+
+                .recordStyleItem {
+                    position: absolute;
+                    width: 50px;
+                    height: 25px;
+                    border-style: dashed;
+
+                    &:nth-child(1) {
+                        top: 10px;
+                        left: 10px;
+                    }
+
+                    &:nth-child(2) {
+                        top: 18px;
+                        left: 27px;
+                    }
+
+                    &:nth-child(3) {
+                        bottom: 18px;
+                        right: 27px;
+                    }
+
+                    &:nth-child(4) {
+                        right: 10px;
+                        bottom: 10px;
+                    }
+                }
+            }
+
+            .recordStyleItem {
+                border: 1px solid rgba($color: $defaultTitleColor, $alpha: 0.5);
+                background-color: inherit;
+            }
+        }
+
+        .recordStyleText {
+            color: #666;
+            font-size: 12px;
+        }
+    }
+
+    .onelineText {
+        flex: 1;
+        text-wrap: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        margin-right: 10px
+    }
+    .imgDelIcon{
+        &:hover{
+            color: $defaultTitleColor;
+        }
+    }
+}
+
+.coverEditForm {
+    .coverBtnFormItem {
+        width: 100%;
+
+        .coverBtnMsg {
+
+            flex: 1;
+            overflow: hidden;
+
+            // width: 0;
+            .coverBtnName {
+                overflow: hidden;
+                text-overflow: ellipsis;
+                font-size: 12px;
+                // color: #333;
+                white-space: nowrap;
+                // white-space: none;
+            }
+
+            .coverBtnSize {
+                font-size: 12px;
+                color: #999
+            }
+        }
+
+        .coverBtnImg {
+            width: 126px;
+            height: 70px;
+            border: 1px solid #C5C5C5;
+            object-fit: contain;
+            margin-right: 10px;
+        }
+    }
+}
+
+.coverMusicBlock {
+    position: absolute;
+    left: 0;
+    transform: scale(var(--scroll-content-scale));
+    transform-origin: 0 50%;
+    padding: 10px 20px;
+    border: 1px dashed rgba(0, 0, 0, 0);
+
+    &.coverMusicBlockActive {
+        border-color: #ff3852;
+    }
+
+    .coverMusicBox {
+        // width: 200px;
+        height: 30px;
+        background: #A4A4A4;
+        border-radius: 15px;
+        padding-right: 20px;
+
+        .coverMusicCircle {
+            background-color: $defaultTitleSecondaryColor;
+            width: 30px;
+            height: 30px;
+            border-radius: 50%;
+            cursor: pointer;
+            margin-right: 10px;
+
+            .coverMusicControlIcon {
+                color: #fff;
+                font-size: 20px;
+            }
+        }
+
+        .coverMusicTime {
+            margin-left: 10px;
+            color: #fff;
+            font-size: 20px;
+        }
+    }
+}
+
+.coverResetBtn {
+    position: absolute;
+    right: 0;
+    transform: scale(var(--scroll-content-scale));
+    transform-origin: 100% 50%;
+}
+
+.UISlider {
+    position: relative;
+
+    .sliderFrontBox {
+        position: absolute;
+        width: 50%;
+        height: 100%;
+        left: 0;
+        top: 0;
+        overflow: hidden;
+
+        .sliderFront {
+            position: absolute;
+            width: 200%;
+            height: 100%;
+        }
+    }
+
+    .sliderBtn {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        transform: translate(-50%, -50%) scale(var(--scroll-content-scale));
+    }
+}
+
+.UITextarea {
+    position: relative;
+    max-height: 100%;
+    max-width: 100%;
+
+    .UITextContent {
+        width: calc(100% / var(--scroll-content-scale));
+        height: calc(100% / var(--scroll-content-scale));
+        transform: translate(-50%, -50%) scale(var(--scroll-content-scale));
+        overflow: hidden;
+        position: absolute;
+        top: 50%;
+        left: 50%;
+    }
+}
+
+.uiRecordListView {
+    position: relative;
+}
+
+.uiRecordPaginationList {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%) scale(var(--scroll-content-scale));
+    // transform-origin: 50% 100%;
+    display: flex;
+
+    justify-content: center;
+
+    .paginationItem {
+        opacity: 0.3;
+        // color: #fff;
+
+        // font-size: 28px;
+        position: relative;
+        flex-shrink: 0;
+        width: 44px;
+        height: 44px;
+
+        .paginationItemBg {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%,-50%);
+        }
+
+        .paginationItemBgHolder {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            top: 0;
+            left: 0;
+            border-radius: 50%;
+            background: #000;
+            
+        }
+
+        .paginationText {
+            position: absolute;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+        }
+
+        &:not(:last-child) {
+            margin-right: 20px;
+        }
+
+        &:nth-child(2) {
+            opacity: 0.5;
+        }
+    }
+
+}
+
+.recordItemView {
+    position: relative;
+    background-repeat: no-repeat;
+    background-size: 100% 100%;
+
+    .otherControls {
+        position: absolute;
+        width: 100%;
+        height: 100%;
+        top: 0;
+        left: 0;
+    }
+
+    .textView {
+        line-height: 1;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+}
+
+.UIholder {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 25px;
+    color: $defaultTitleSecondaryColor;
+    background: rgba($color: #ffffff, $alpha: 0.8);
+    backdrop-filter: brightness(0.8);
+    box-shadow: 0 0 5px rgba(75, 106, 206, 0.8);
+    overflow: hidden;
+    position: relative;
+}
+
+.controls {
+    position: absolute;
+    left: 0;
+    width: 100%;
+    // style={{ bottom: -(60 * scale) + 'px' }}
+    bottom: calc(-60px * var(--scroll-content-scale));
+}
+
+.uiEditor-scale {
+    transform: scale(var(--scroll-content-scale));
+}
+
+.colResizeBlock {
+    position: absolute;
+    top: 0;
+    width: 3px;
+    height: 100%;
+    cursor: col-resize;
+    transform: translateX(3px);
+}
+
+.UITextBtn {
+    background-repeat: no-repeat;
+    background-size: 100% 100%;
+    position: relative;
+    overflow: hidden;
+
+    .btnText {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        transform: translateX(-50%) translateY(-50%) scale(var(--scroll-content-scale));
+        white-space: nowrap;
+        line-height: 1;
+        pointer-events: none;
+    }
+}
+
+.imgDelBtn{
+    position: absolute;
+    top: 50%;
+    right: 12px;
+    transform: translateY(-50%);
+    background: #fff;
+    border-radius: 50%;
+    &:hover{
+        color: $defaultTitleColor;
+    }
+}
+.conditionItem {
+    margin-bottom: 5px;
+    .btn {
+        width: 90px;
+    }
+    .imageName {
+        width: 100px;
+        margin: 0 5px;
+    }
+    .imgDelIcon {
+        margin-right: 5px;
+        cursor: pointer;
+    }
+    .deleteIcon {
+        margin-left: 5px;
+    }
+}

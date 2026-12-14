@@ -1,0 +1,680 @@
+.container {
+  .content {
+    height: calc(100vh - 116px);
+    box-sizing: border-box;
+    padding: 20px 40px;
+    background: #363636;
+    .eventList {
+      .itemActive {
+        background-color: $defaultColor;
+      }
+    }
+
+  }
+
+  .leftBox {
+    width: 220px;
+    flex-direction: row;
+    height: auto;
+
+    // border: 1px solid #e8e8e8;
+    .leftBoxTop {
+      margin-bottom: 20px;
+      :global {
+        .ant-collapse-header{
+          font-weight: $defaultFontWeight;
+        }
+      }
+      .collapseChildren {
+        text-align: left;
+
+        .btn {
+          margin: 5px;
+        }
+      }
+    }
+
+    .tabsBox {
+      flex: 1;
+      height: 0;
+      width: 100%;
+      :global {
+
+        .ant-tabs-content-holder{
+          padding: 0;
+          border: none;
+        }
+        .ant-tabs-nav-list{
+          width: 100%;
+        }
+        .ant-tabs-tab{
+          flex: 1;
+          text-align: center;
+          justify-content: center;
+          font-weight: $defaultFontWeight;
+          width: 0;
+        }
+      }
+      .menuContentBox{
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #F9F9F9;
+        border-radius: 0 0 8px 8px;
+      }
+      .menuContent {
+        width: 220px;
+        height: 100%;
+        overflow: auto;
+        .FileAddFilled{
+          font-size: 17px;
+        }
+        .FolderAddFilled{
+          font-size: 19px;
+        }
+        .myTreeIconGroup {
+          position: absolute;
+          z-index: 999;
+          top: 37px;
+          right: 5px;
+          font-size: 17px;
+
+          .myTreeIcon {
+            margin: 0 2px;
+          }
+
+          .myTreeIcon:nth-child(2) {
+            font-size: 19px;
+          }
+        }
+      }
+
+      .myTreeTr {
+        width: 140px;
+      }
+
+      .treeTr {
+        position: relative;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+
+        .loockIcon {
+          position: relative;
+          display: inline-block;
+          width: 20px;
+          margin-right: 5px;
+          img {
+            position: absolute;
+            top: -15px;
+            left: 0;
+          }
+        }
+        .treeIcon {
+          padding-right: 5px;
+          font-size: 16px;
+          color: $defaultTitleSecondaryColor;
+        }
+
+        .treeText {
+          border: 0;
+        }
+
+        .plotNameInput {
+          // width: calc(100% - 21px);
+          width: 100%
+        }
+
+        .treeIconGroup {
+          position: absolute;
+          top: 0;
+          right: 0;
+          font-size: 17px;
+
+          span {
+            padding: 0 4px;
+          }
+        }
+
+        .plotTrDel {
+          display: none;
+          position: absolute;
+          top: 50%;
+          right: 0;
+          transform: translate(0, -50%);
+
+        }
+
+        .uiDialogCopy{
+          display: none;
+          position: absolute;
+          top: 50%;
+          right: 22px;
+          transform: translate(0, -50%);
+        }
+
+        .active {
+          display: block;
+        }
+
+        &:hover {
+          .uiDialogCopy{
+            display: block;
+          }
+        }
+
+      }
+
+    }
+  }
+
+  .rightBox {
+    flex: 1;
+    height: 100%;
+    // border-radius: 8px;
+    // background: #F9F9F9;
+    width: 0;
+    .basicUIContent {
+      height: 100%;
+
+      .left {
+        height: 100%;
+        position: relative;
+        z-index: 1;
+        width: 157px;
+        margin: 0 10px;
+        background: #f9f9f9;
+        overflow: hidden;
+        border-radius: 8px;
+        &.small {
+          width: 120px;
+        }
+        
+        .controller {
+          background: $defaultTitleColor;
+          height: 38px;
+          line-height: 38px;
+          font-size: 14px;
+          color: #999999;
+          font-weight: 900;
+          border-bottom: 1px solid #d9d9d9;
+          max-width: 100%;
+          color: #F9F9F9;
+          .controllerLeft,.controllerRight{
+            position: absolute;
+            top: 0;
+            height: 38px;
+          }
+          .controllerLeft {
+            left: 0;
+          }
+
+          .controllerRight {
+            right: 0;
+          }
+          .controllerHiddenBtn{
+            // style={{ width: 38, height: 38, cursor: 'pointer',marginRight:8 }}
+            width: 38px;
+            height: 38px;
+            cursor: pointer;
+            margin-right: 8px;
+          }
+        }
+
+        .itemList {
+          flex: 1;
+          overflow: auto;
+          .uiCoverPreview{
+            position: relative;
+            border: 1px solid #A2A2A2;
+            border-radius: 8px;
+          }
+          .item {
+            position: relative;
+            background: #fff;
+            &:hover {
+              background-color: $itemhoverColor;
+            }
+
+            &.copy {
+              background-color: $itemhoverColor;
+            }
+
+            &.active {
+              background-color: $itemhoverColor;
+              .uiCoverPreview{
+                border-color: $defaultTitleColor;
+              }
+            }
+            padding-top: 10px;
+            cursor: pointer;
+            text-align: center;
+
+            .coverIcon {
+              width: 25px;
+              height: 25px;
+              border-radius: 50%;
+              font-size: 12px;
+              background: #666666;
+              color: #fff;
+              position: absolute;
+              right: 0;
+              top: 5px;
+              transform: scale(0.7);
+            }
+          }
+          .loockIcon {
+            position: absolute;
+            z-index: 99;
+            top: 10px;
+            left: 15px;
+            width: 30px;
+            height: 30px;
+            border-radius: 50%;
+            overflow: hidden;
+            img {
+              width: 100%;
+              height: 100%;
+            }
+          }
+        }
+
+        &:not(.active) {
+          width: 0;
+          margin: 0;
+        }
+      }
+      .controllerShowBtn{
+        width: 38px;
+        height: 38px;
+        cursor: pointer;
+        color: #F9F9F9;
+        background: $defaultTitleColor;
+        border-radius: 8px;
+        margin: 0 10px;
+      }
+      .middle {
+        flex: 1;
+        z-index: 0;
+        background-color: #f9f9f9;
+        overflow: hidden;
+        border-radius: 8px;
+      }
+
+      .right {
+        width: 418px;
+      }
+
+    }
+    >.contentBox{
+      margin-left: 20px;
+    }
+    .contentBox {
+      display: flex;
+      position: relative;
+      height: 100%;
+      background: #f9f9f9;
+      overflow: hidden;
+      border-radius: 8px;
+      .contentBoxLeft {
+        
+        flex: 1;
+        width: 0;
+        position: relative;
+        // min-width: 600px;
+        border-right: 1px solid #d9d9d9;
+
+        .title {
+          height: 46px;
+          line-height: 46px;
+          justify-content: center;
+          background: #f8f8f8;
+          border-bottom: 1px solid #d9d9d9;
+          border-top-left-radius: 8px;
+          overflow: hidden;
+
+          .titleItem {
+            position: relative;
+            margin: 0 20px;
+          }
+
+          .active {
+            color: $defaultTitleColor;
+          }
+
+          .titleItem:nth-child(2):before {
+            content: '';
+            position: absolute;
+            top: 50%;
+            left: -20px;
+            margin-top: -10px;
+            width: 1px;
+            height: 20px;
+            background: #d9d9d9;
+          }
+        }
+
+        .eventList {
+          display: none;
+          user-select: none;
+          position: relative;
+          padding-bottom: 52px;
+          height: calc(100% - 46px);
+          overflow-x: hidden;
+          overflow-y: auto;
+          color: #363636;
+          // :global .ant-tree-switcher-noop {
+          //   width: 0;
+          // }
+          // :global .ant-tree-draggable-icon {
+          //   width: 0;
+          // }
+          :global .ant-tree-node-content-wrapper {
+            padding: 0;
+          }
+          .item {
+            padding: 0 10px;
+            line-height: 30px;
+            cursor: pointer;
+            word-break: break-all;
+          }
+
+          .itemBlock {
+            // margin-left: 10px;
+            border-left: 1px solid $defaultTitleColor;
+
+            .defaultSpan {
+              margin: 0 5px;
+            }
+
+            .childItem {
+              width: 100%;
+              padding-left: 5px;
+              line-height: 30px;
+              cursor: pointer;
+            }
+
+            .childItem:hover {
+              color: $defaultText !important;
+              background: $itemhoverColor !important;
+            }
+          }
+
+          .item:hover {
+            color: $defaultText !important;
+            background: $itemhoverColor !important;
+          }
+
+          .itemActive {
+            // background-color: #288cff !important;
+            background-color: $defaultTitleColor !important;
+            color: #fff;
+            .whiteSpan {
+              color: #ffffff;
+            }
+
+            .childItem,
+            .item {
+              background-color: $defaultTitleColor !important;
+              &:hover {
+                color: $defaultText !important;
+                background: $itemhoverColor !important;
+              }
+            }
+          }
+        }
+        .subInfo {
+          position: absolute;
+          bottom: 0;
+          width: 100%;
+          height: 35px;
+          line-height: 35px;
+          background: #f9f9f9;
+          border-top: 1px solid #e8e8e8;
+          border-bottom: 1px solid #e8e8e8;
+          .right {
+            flex: 1;
+            // width: 100%;
+            padding-right: 10px;
+            text-align: right;
+          }
+        }
+
+        .eventListActive {
+          display: block;
+        }
+
+        .myTextArea {
+          // display: none;
+          width: 100%;
+          overflow-y: hidden;
+          // .subInfo {
+          //   width: calc(100% - 136px)
+          // }
+        }
+
+        .codeActive {
+          display: block;
+        }
+
+        .commandsIcon {
+          margin-top: 1px;
+          margin-left: 5px;
+          font-size: 20px;
+        }
+        .redo {
+          transform: rotateY(180deg)
+        }
+      }
+
+      .contentBoxRight {
+        display: flex;
+        flex-direction: column;
+        // flex: 1;
+        width: 418px;
+        .tabsBox{
+          flex: 1;
+          height: 0;
+          :global{
+            .ant-tabs-content-holder{
+              padding: 0;
+              overflow: auto;
+            }
+            .ant-tabs-tab{
+              padding: 8px 15px;
+              font-weight: $defaultFontWeight;
+            }
+            .ant-tabs-nav-operations {
+              display: flex !important;
+            }
+          }
+        }
+        .title {
+          height: 46px;
+          line-height: 46px;
+          text-align: center;
+          background: #f8f8f8;
+          border-bottom: 1px solid #d9d9d9;
+          border-top-right-radius: 8px;
+        }
+        
+        .tabContent {
+          padding: 20px 12px 0 24px;
+          box-sizing: border-box;
+          .subTitle {
+            padding-bottom: 20px;
+            line-height: 1;
+            font-weight: $defaultFontWeight;
+            color: #000;
+          }
+
+          .btnItem {
+            flex-shrink: 0;
+            // min-width: 33%;
+            min-width: calc(33% - 12px);
+            margin-bottom: 20px;
+            margin-right: 12px;
+            // min-width: 108px;
+            &:active{
+              color: #FFF;
+            }
+          }
+        }
+      }
+    }
+  }
+}
+.uiDialogBox{
+  width: 100%;
+  background: #F9F9F9;
+  overflow: hidden;
+  border-radius: 8px;
+  margin-left: 20px;
+}
+.modalOpenList {
+  max-height: 500px;
+  overflow-y: auto;
+}
+
+.dataBtn {
+  position: absolute;
+  z-index: 99;
+  top: 60px;
+  left: 20px;
+}
+
+.addMaxTd {
+  left: 120px;
+}
+
+.spinBox {
+  display: none;
+  position: absolute;
+  z-index: 999;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+
+  .mask {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background-color: rgba(0, 0, 0, .2);
+  }
+
+  .spin {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+  }
+}
+
+.spinActive {
+  display: block;
+}
+
+.viewBox {
+  position: relative;
+  margin: 10px;
+  height: 220px;
+  cursor: zoom-in;
+  width: 398px;
+  flex-shrink: 0;
+  .view {
+    position: absolute;
+    width: var(--game-width);
+    height: var(--game-height);
+    background: #000000;
+    box-shadow: 1px 0 4px 0 rgba(0, 0, 0, .6);
+    top: 50%;
+    left: 50%;
+    --viewBox-scale:0;
+    transform:translate(-50%,-50%) scale(var(--viewBox-scale));
+    overflow: hidden;
+    .icon {
+      position: absolute;
+      z-index: 9;
+      top: 30px;
+      right: 30px;
+      width: 70px;
+      height: 70px;
+      line-height: 66px;
+      text-align: center;
+      font-size: 42px;
+      border: 2px solid #ffffff;
+      border-radius: 50%;
+    }
+    .viewItem {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      .myViewInput {
+        width: 100%;
+        height: 100%;
+      }
+    }
+    .flickerItem {
+      position: absolute;
+      z-index: 99999;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+    }
+    .optionItem {
+      :global .DraftEditor-root .public-DraftStyleDefault-ltr {
+        text-align: center;
+        white-space: nowrap;
+      }
+    }
+    .icon1 {
+      color: #ffffff;
+    }
+    .icon2 {
+      top: 40px;
+    }
+  }
+  .viewBoxTips{
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    width: 98%;
+    color: rgba(255, 255, 255, 0.5);
+    text-align: right;
+    font-size: 12px;
+  }
+}
+.fullScreenPreview{
+  cursor: zoom-out;
+  background-color: #000;
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  .fullScreenPreviewScale{
+    width: var(--game-width);
+    height: var(--game-height);
+    position: absolute;
+    overflow: hidden;
+    top: 50%;
+    left: 50%;
+    --viewBox-scale:0;
+    transform: translate(-50%,-50%) scale(var(--viewBox-scale));
+  }
+}
+.keyWord{
+  color: $defaultTitleColor;
+}
+.searchBox{
+  padding: 4px;
+  position: sticky;
+  top: 0;
+  background: #F9F9F9;
+  z-index: 2;
+}

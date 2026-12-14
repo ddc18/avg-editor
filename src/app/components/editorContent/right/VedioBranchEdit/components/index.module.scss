@@ -1,0 +1,292 @@
+.windowNode {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    opacity: 0.5;
+    justify-content: center;
+    position: relative;
+
+    .text {
+        font-size: 100px;
+        color: inherit;
+    }
+
+    &.scrollContent {
+        background: url('~/public/images/bg3.jpg');
+        background-repeat: repeat;
+        background-size: 103px 103px;
+    }
+}
+
+.vedioViewNode,
+.vedioCoverNode,
+.vedioTextNode,
+.vedioConmonNode {
+    width: 100%;
+    height: 100%;
+    position: relative;
+    cursor: pointer;
+
+    .moveHandle {
+        cursor: pointer;
+
+    }
+
+}
+
+:global(.selected) {
+
+    .vedioViewNode,
+    .vedioCoverNode,
+    .vedioTextNode,
+    .vedioConmonNode {
+        cursor: move;
+
+        .moveHandle {
+            cursor: move;
+        }
+    }
+}
+
+.vedioTextNode {
+    position: relative;
+    overflow: hidden;
+
+    .vedioTextNodeContent {
+        white-space: nowrap;
+        position: absolute;
+    }
+}
+
+:global(.selectable) {
+    .multiSelect {
+        outline: 1px solid $defaultTitleColor !important;
+    }
+}
+
+:global(.react-flow__node-vedioCover.selectable) {
+    .vedioCoverNode {
+        outline: 1px solid #84a3d4;
+    }
+
+}
+
+:global(.react-flow__node-vedioText.selectable) {
+    .vedioTextNode {
+        outline: 1px solid #84a3d4;
+    }
+
+}
+
+.vedioViewNode {
+    // background: #fff;
+    outline: 1px solid #84a3d4;
+
+    &.multiSelect {
+        outline: 1px solid $defaultTitleColor;
+
+        .moveHandle {
+            background: $defaultTitleColor;
+
+            &::before {
+                background: $defaultTitleColor;
+            }
+        }
+    }
+
+    .moveHandle {
+        position: absolute;
+        width: 30px;
+        height: 30px;
+        background: #84a3d4;
+        top: -80px;
+        border-radius: 50%;
+        left: 50%;
+        transform: translateX(-50%);
+
+        &.isVertical {
+            top: 50%;
+            left: -80px;
+            transform: translateY(-50%) rotate(-90deg);
+        }
+
+        &::before {
+            content: '';
+            width: 2px;
+            position: absolute;
+            left: 50%;
+            top: 50%;
+            height: 55px;
+            transform: translateX(-50%);
+            background: #84a3d4;
+        }
+    }
+}
+
+.vedioCloseBtnNode {
+    outline: 1px solid #0cb994;
+    cursor: move;
+
+    &.selected {
+        outline: 1px solid $defaultTitleColor;
+    }
+}
+
+.vedioPercentage {
+    outline: 1px solid #1961be;
+    cursor: move;
+}
+
+
+:global(.react-flow__node-vedioView.selected) {
+    .vedioViewNode {
+        outline: 1px solid $defaultTitleColor;
+
+        .moveHandle {
+            background: $defaultTitleColor;
+
+            &::before {
+                background: $defaultTitleColor;
+            }
+        }
+    }
+}
+
+:global(.react-flow__node-percentage.selected) {
+    .vedioPercentage {
+        outline: 2px solid $defaultTitleColor;
+    }
+}
+
+.control:global(.react-flow__resize-control.handle) {
+    border: none;
+    background: $defaultTitleColor;
+    width: 8px;
+    height: 8px;
+
+    &:global(.left) {
+        transform: translate(-100%, -50%);
+    }
+
+    &:global(.right) {
+        transform: translate(0, -50%);
+    }
+
+    &:global(.bottom) {
+        transform: translate(-50%, 0);
+    }
+
+    &:global(.top) {
+        transform: translate(-50%, -100%);
+    }
+
+    &:global(.left.top) {
+        transform: translate(-100%, -100%);
+    }
+
+    &:global(.left.bottom) {
+        transform: translate(-100%, 0);
+    }
+
+    &:global(.right.top) {
+        transform: translate(0, -100%);
+    }
+
+    &:global(.right.bottom) {
+        transform: translate(0, 0);
+    }
+}
+
+.viewToLogicHandle:global(.react-flow__handle) {
+    opacity: 0;
+    transform: none;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+}
+
+.viewToLogicTarget:global(.react-flow__handle) {
+    opacity: 0;
+    transform: none;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+}
+
+.branchNode {
+    .handlerText {
+        padding: 2px 0;
+        font-size: 14px;
+    }
+}
+
+.windowResizeControl.windowResizeControl {
+    &:not(.enable) {
+        pointer-events: none;
+    }
+
+    &.window {
+        background-color: #FF2453
+    }
+
+    &.scrollBox {
+        background-color: #5f5f5f;
+    }
+
+    &.enable {
+
+        &.bottom,
+        &.top {
+            &::after {
+                width: 80%;
+                height: 16px;
+                left: 50%;
+            }
+        }
+
+        &.left,
+        &.right {
+            &::after {
+                width: 16px;
+                height: 80%;
+                top: 50%;
+            }
+        }
+
+        &::after {
+            content: '';
+            position: absolute;
+            background-color: inherit;
+            transform: translate(-50%, -50%);
+            border-radius: 8px;
+
+        }
+    }
+
+    &.bottom {
+        width: 100%;
+        height: 3px;
+        border: none;
+    }
+
+    &.top {
+        width: 100%;
+        height: 3px;
+
+        border: none;
+    }
+
+    &.left {
+        height: 100%;
+        width: 3px;
+        border: none;
+    }
+
+    &.right {
+        height: 100%;
+        width: 3px;
+        border: none;
+    }
+}

@@ -1,0 +1,48 @@
+.singleGoodsTable {
+    :global {
+        // .ant-table-body{
+        //     height: 500px;
+        // }
+        .ant-table-cell {
+            user-select: text;
+        }
+        .ant-table-expand-icon-col{
+            width: 0;
+        }
+        .ant-table-row-expand-icon-cell{
+            width: 0%;
+            padding: 0 !important;
+        }
+    }
+
+    .goodsValueTableRow {
+        :global(>.ant-table-cell) {
+            padding-top: 0;
+            padding-bottom: 0;
+
+        }
+    }
+}
+
+.mutliGoodsTable {
+    color: #000;
+    .goodsValueTableRow {
+        :global(>.ant-table-cell) {
+            padding-top: 0;
+            padding-bottom: 0;
+        }
+    }
+    :global {
+        
+        .ant-table-cell {
+            user-select: text;
+        }
+        .ant-table-expand-icon-col{
+            width: 0;
+        }
+        .ant-table-row-expand-icon-cell{
+            width: 0%;
+            padding: 0 !important;
+        }
+    }
+}

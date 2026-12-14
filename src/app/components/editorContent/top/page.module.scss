@@ -1,0 +1,736 @@
+.topBox {
+  padding:0 20px;
+  height: 60px;
+  background: #F9F9F9;
+  .left,
+  .middle,
+  .right
+  {
+    flex: 1;
+    flex-shrink: 0;
+    .item {
+      color: $defaultText;
+      margin: 10px 15px;
+      font-weight: $defaultFontWeight;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .item:hover {
+      color: #000;
+    }
+
+    .icon {
+      text-align: center;
+      font-size: 18px;
+    }
+  }
+  // &::after{
+  //   content: '';
+  //   width: 33%;
+  // }
+}
+
+.configTabContent {
+  height: 460px;
+  overflow-y: auto;
+
+  .subTitle {
+    height: 40px;
+    line-height: 40px;
+    border-bottom: 1px solid #eeeeee;
+
+    span {
+      padding-left: 8px;
+      border-left: 2px solid $defaultTitleColor;
+    }
+  }
+}
+.cursorConfig {
+  user-select: text;
+  .cursorPreviewBox{
+    display: inline-block;
+  }
+  .cursorPreview {
+    background: #333333;
+    padding: 0px 50px 0 10px;
+    line-height: 50px;
+    color:#fff;
+    font-size: 30px;
+    display: inline-block;
+    .cursor{
+      padding-left: 50px;
+      position: relative;
+      --cursor-bg:'';
+      &::after{
+        content: '';
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        width: 50px;
+        height: 50px;
+        transform: translate(-50%, -50%);
+        background-position: center;
+        background-repeat: no-repeat;
+        background-image: var(--cursor-bg);
+      }
+    }
+  }
+}
+.modalContent {
+  .addBtn {
+    position: absolute;
+    z-index: 99;
+    top: 60px;
+    left: 24px;
+  }
+
+  .addBtnMore {
+    left: 110px;
+  }
+
+  .topBtn {
+    position: absolute;
+    z-index: 99;
+    top: 60px;
+    left: 20px;
+  }
+
+  .topBtn2 {
+    position: absolute;
+    z-index: 99;
+    top: 60px;
+    left: 100px;
+  }
+  // .goodsTabContent{
+  //   &:global(>.ant-tabs-content-holder){
+  //     height: 500px;
+  //     overflow:hidden auto;
+  //   }
+  // }
+}
+
+.saveUITemplateModal {
+  padding-top: 20px;
+
+  .icon {
+    color: red;
+  }
+
+  .templateInput {
+    width: 200px;
+  }
+
+  .desc {
+    position: relative;
+    padding-left: 20px;
+    margin-top: 10px;
+    color: #aaaaaa;
+    font-size: 12px;
+
+    .infoIcon {
+      position: absolute;
+      top: -2px;
+      left: 0;
+      font-size: 14px;
+    }
+  }
+
+  .item {
+    position: relative;
+
+    .selectMaterialBtn {
+      position: absolute;
+      top: 0;
+      right: 0;
+    }
+  }
+}
+
+.templateModal {
+  position: relative;
+  height: 438px;
+  user-select: none;
+  border: 1px solid #D5D5D5;
+  border-radius: 12px;
+  .left {
+    width: 120px;
+    border-right: 1px solid #cccccc;
+    overflow: hidden;
+
+    .item {
+      position: relative;
+      height: 32px;
+      line-height: 32px;
+      cursor: pointer;
+      border-radius: 8px;
+      margin: 8px 12px;
+      p {
+        padding: 0 10px;
+        text-align: center;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        overflow: hidden;
+      }
+
+      .dropdownIcon {
+        display: none;
+        position: absolute;
+        top: 50%;
+        right: 5px;
+        font-size: 16px;
+        transform: translate(0, -50%);
+      }
+
+      .active {
+        display: block;
+      }
+    }
+
+    .item:hover {
+      background-color: $itemhoverColor;
+    }
+
+    .item.active {
+      color: #ffffff;
+      background-color: $defaultTitleColor;
+    }
+
+    .addGroup {
+      margin: 12px;
+    }
+  }
+
+  .right {
+    flex: 1;
+    position: relative;
+    overflow: hidden;
+
+    .btn {
+      margin: 12px 0 9px 20px;
+    }
+
+    .btnGroupRight {
+      position: absolute;
+      top: 0;
+      right: 0;
+    }
+
+    .imgList {
+      flex: 1;
+      height: 0;
+      display: flex;
+      padding: 0 14px;
+      width: 100%;
+      overflow:hidden auto;
+      flex-wrap: wrap;
+      align-content: flex-start;
+      .imgItem {
+        position: relative;
+        cursor: pointer;
+        width: 16.6%;
+        box-sizing: border-box;
+        padding:12px 6px;
+        .image {
+          width: 124px;
+          height: 70px;
+          text-align: center;
+
+          .icon {
+            margin-top: 5px;
+            font-size: 60px;
+            color: $defaultTitleColor;
+          }
+        }
+
+        .imgBox {
+          border: 1px solid #d9d9d9;
+        }
+
+        .imgBox:hover {
+          border-color: $defaultTitleColor;
+        }
+
+        .imgText {
+          position: relative;
+          .textEditIcon {
+            display: none;
+            position: absolute;
+            top: 50%;
+            right: 0;
+            transform: translate(0, -50%);
+          }
+
+          .active {
+            display: block;
+          }
+        }
+
+        .imgText:hover {
+          color: $defaultTitleSecondaryColor;
+        }
+
+        .dropdownIcon {
+          display: none;
+          position: absolute;
+          top: 20px;
+          right: 20px;
+          color: $defaultTitleSecondaryColor;
+          font-size: 18px;
+        }
+
+        .active {
+          display: block;
+        }
+      }
+    }
+  }
+
+  .tabGroup {
+    position: absolute;
+    top: -31px;
+    left: 100px;
+
+    .tabTitle {
+      color: #999999;
+    }
+
+    .tabItem {
+      padding: 5px;
+      cursor: pointer;
+    }
+
+    .tabItemActive {
+      color: $defaultTitleColor;
+    }
+  }
+}
+.tips {
+  margin-top: 10px;
+}
+
+.copyBox {
+  position: relative;
+
+  .myBtnCopy {
+    position: absolute;
+    top: -6px;
+    left: -12px;
+    width: 120px;
+    height: 32px;
+    border: 0;
+    // background-color: red;
+    opacity: 0;
+    cursor: pointer;
+  }
+}
+
+.uploadModalContent {
+  height: 400px;
+
+  .top {
+    margin: 20px 0;
+
+    .mySelect {
+      width: 150px;
+      margin: 0 5px;
+    }
+  }
+  .uploadList {
+    height: 328px;
+    overflow-y: auto;
+  }
+}
+
+.varModalContent {
+  .content {
+    margin-top: 10px;
+    border: 1px solid #D5D5D5;
+    border-radius: 12px;
+    overflow: hidden;
+    height: 508px;
+    .left {
+      // padding: 10px 5px 0 5px;
+      width: 228px;
+      border-right: 1px solid #d9d9d9;
+      display: flex;
+      flex-direction: column;
+
+      .groupList {
+        flex: 1;
+        overflow: hidden auto;
+        .item {
+          position: relative;
+          margin: 8px 12px;
+          height: 36px;
+          line-height: 36px;
+          border-radius: 8px;
+
+          &.disabled{
+            opacity: 0.5;
+            cursor: not-allowed;
+          }
+
+          &:not(.disabled) {
+              cursor: pointer;
+
+              &:hover {
+
+                &:not(.active){
+                  background-color: $itemhoverColor;
+                }
+
+                .dropdownIcon {
+                  display: block;
+                }
+
+              }
+
+          }
+
+          p {
+            padding:0 10px;
+            overflow: hidden;
+            white-space: nowrap;
+            text-overflow: ellipsis;
+          }
+
+          .dropdownIcon {
+            display: none;
+            position: absolute;
+            top: 50%;
+            right: 5px;
+            font-size: 16px;
+            transform: translate(0, -50%);
+          }
+
+        }
+
+        .item.active {
+          color: #ffffff;
+          background-color: $defaultTitleColor;
+        }
+      }
+      .addGroup{
+        margin: 12px;
+      }
+    }
+    .right{
+      flex: 1;
+      width: 0;
+      position: relative;
+    }
+    .table {
+      flex: 1;
+      height: 500px;
+
+      .icon {
+        margin: 0 10px;
+      }
+    }
+  }
+
+  .varEditBox {
+    display: none;
+    position: absolute;
+    padding-top: 30px;
+    background-color: #ffffff;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    .myInput {
+      width: 250px;
+    }
+
+    .myDefaultInput {
+      margin-left: 10px;
+      width: 120px;
+    }
+
+    .mySmallInput {
+      margin: 0 10px;
+      width: 100px;
+    }
+
+    .myTextArea {
+      width: 250px;
+      height: 80px;
+      resize: none;
+    }
+
+    .myBtn {
+      margin-right: 15px;
+    }
+  }
+
+  .fromActive {
+    display: block;
+  }
+}
+
+.configContent {
+  border: 1px solid #d5d5d5;
+  border-radius: 12px;
+  overflow: hidden;
+  .fontControlBox {
+    margin: 20px 0;
+  }
+
+  .formItem {
+    margin: 20px 0;
+  }
+
+  .soundName {
+    width: 180px;
+  }
+
+  .smallSlider {
+    margin-right: 10px;
+    width: 150px;
+  }
+
+  .isSoundBox {
+    width: 50%;
+    margin-top: 20px;
+  }
+
+  .configTabContent {
+    position: relative;
+    .label {
+      width: 75px;
+      text-align: right;
+    }
+    .myLabel {
+      width: 100px;
+    }
+
+    .defaultInput {
+      width: 150px;
+    }
+
+    .btnBgBox {
+      position: relative;
+      width: 128px;
+      height: 72px;
+      background: url('~/public/images/bg.jpeg');
+      background-size: 128px 72px;
+      overflow: hidden;
+
+      .imgBox {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+        transform: translate(-50%, -50%);
+        // background-size: 128px ;
+      }
+    }
+
+    .btnBgInfo {
+      margin-left: 12px;
+      width: 100px;
+
+      .size {
+        font-size: 12px;
+        color: #999999;
+        // margin: 1px 0;
+      }
+
+      .name {
+        word-break: break-all;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+    }
+  }
+}
+
+.menuSetContent,
+.videoContainer {
+  position: relative;
+
+  .previewBox {
+    width: var(--game-width);
+    height: var(--game-height);
+    --previewBox-scale:0;
+    transform: scale(var(--previewBox-scale));
+    transform-origin: 100% 0;
+    background: #000;
+    position: absolute;
+    top: 0;
+    right: 0;
+    overflow: hidden;
+    .previewImg {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 0;
+      height: 0;
+      
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+  }
+}
+
+.videoContainer {
+  .previewBox {
+    top: 55px;
+    right: 0;
+  }
+}
+
+.UIModal {
+  .uiListBox {
+    overflow: auto;
+    height: 500px;
+  }
+
+  .baseUIItem {
+    height: 80px;
+    padding: 0 10px;
+    cursor: pointer;
+    .baseUIImg {
+      height: 72px;
+      width: 128px;
+      background: #8f8f8f;
+      margin-right: 10px;
+    }
+    
+    .baseUITitle{
+      flex:0.6
+    }
+    &:nth-child(even) {
+      background: #F8F8F8;
+    }
+    &:hover{
+      background: #E8F1FB;
+    }
+  }
+  .uiID{
+    padding-left: 5px;
+    color: #999;
+  }
+}
+
+.versionTable{
+  .selectMode{
+    cursor: pointer;
+  }
+  :global{
+    .ant-table-selection-column{
+      padding-inline: 0 !important;
+      width: 0% !important;
+      padding: 0 !important;
+    }
+  }
+}
+
+.playbookTipsModal{
+  // height: 100px;
+  .content{
+    color: $defaultText;
+    font-size: 16px;
+    margin-bottom: 4px;
+  }
+  .desc{
+    font-size: 14px;
+    color: #A2A2A2;
+  }
+}
+
+.playbookimprotModal{
+  .textarea{
+    height: 300px;
+    resize: none;
+    margin: 10px 0;
+  }
+  .desc{
+    font-size: 12px;
+    color: #666;
+  }
+}
+
+.playbookAnalyseModal {
+  .selectCell {
+    position: relative;
+
+    .cellText {
+      cursor: pointer;
+    }
+    .cellDel{
+      // display: none;
+      position: absolute;
+      top: 50%;
+      right: -15px;
+      transform: translateY(-50%);
+      font-size: 15px;
+      background: #FFFFFF;
+      color: #CCCCCC;
+      transition: color 0.1s;
+      &:hover{
+        color: #666666;
+      }
+    }
+    // &:hover {
+    //   .cellDel{
+    //     display: block;
+    //   }
+    // }
+  }
+}
+
+.multiControlResourceModalContent {
+  position: relative;
+  .imgItem{
+    width: 124px;
+  }
+  .imgBox {
+    border: 1px solid #d9d9d9;
+    position: absolute;
+    width: 100%;
+    height: 100%;
+    top: 0;
+    left: 0;
+    box-sizing: border-box;
+    z-index: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background-repeat: no-repeat;
+    background-size: contain;
+    background-position: center;
+    .icon{
+      font-size: 60px;
+      color: $defaultTitleColor;
+    }
+  }
+
+  .imgBox:hover {
+    border-color: $defaultTitleColor;
+  }
+
+  .checkboxItem {
+    position: relative;
+    height: 70px;
+    width: 100%;
+    z-index: 0;
+    :global .ant-checkbox{
+      position: absolute;
+      top: 5px;
+      left: 5px;
+      z-index: 1;
+    }
+    // display: none;
+  }
+}
+
+.cheatModalContent{
+    overflow: hidden auto;
+    height: 450px;
+}
