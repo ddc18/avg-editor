@@ -5,11 +5,11 @@
 ## 当前状态
 
 - 当前目标：在已完成 M1 本地联调的基础上，继续补齐 M2 的核心写接口。
-- 当前阶段：已完成步骤 13、16；函数写链路和设置/多语言/常用组件写链路已经接通，步骤 14、15 仍待补齐。
+- 当前阶段：已完成步骤 13、14、15、16、17；函数写链路、UI 写链路、设置/多语言/常用组件写链路以及剧情查找替换与剧本导入导出接口已经接通，M2 的首批写接口已全部闭环。已补一份接口层端到端验收脚本（`server/cmd/acceptance`），覆盖步骤 12/14/15/16/17，对本地服务实测 35 项全部通过。
 - 下一步：
-  - 进入步骤 14，补齐 UI 节点的创建、复制、写树和删除。
-  - 完成步骤 14 后继续步骤 15，把 UI 表单保存、还原和入口标记补成闭环。
-  - 若要继续补强步骤 12、13、16 的验收样本，可补一段包含真实对白文本的剧情，再复核 `story/words` 的字数口径，并补一次设置/多语言页面侧保存回读。
+  - 进入步骤 18（M3），补齐普通文件的签名、直传与读取。
+  - 仓库当前无浏览器 e2e 基础设施；页面侧的保存、还原、入口切换、导入/导出真实点击验收仍未执行，属已知缺口。如后续引入 e2e 框架，可在现有接口层验收脚本基础上补页面级用例。
+  - 若要继续补强已完成链路，可补一段包含真实对白文本的剧情，再复核 `story/words` 的字数口径。
 
 ## 已完成步骤
 
@@ -49,6 +49,52 @@
 - 当前本地约定：
   - 监听地址：`127.0.0.1:8080`
   - 数据库名：`avg_editor`
+
+### 2026-12-15 14. 完成步骤 14、15 的 UI 写接口
+
+- 对应实施步骤：14、15
+- 存储层变更：
+  - `server/internal/storage/store.go` 扩展 UI 写链路接口：
+    - `CreateUINode`
+    - `CopyUINode`
+    - `FindUIGameID`
+    - `SaveUIContent`
+    - `DeleteUIContent`
+  - `server/internal/storage/memory/store.go` 与 `server/internal/storage/mysql/store.go` 均已接通：
+    - UI 节点创建时默认保存字符串 `"null"`，保证前端 `JSON.parse(res.data)` 仍能回退默认表单
+    - UI 节点复制会完整复制原始正文
+    - 入口标记回写时可通过正文或 UI 树反查所属作品
+- HTTP 接口变更：
+  - 新增路由与 handler：
+    - `POST /ui/create`
+    - `POST /ui/copy`
+    - `POST /ui/editList`
+    - `DELETE /ui/del`
+    - `POST /ui/edit`
+    - `POST /ui/recover`
+    - `POST /ui/setMallEntrance`
+    - `POST /game/selectEnterType`
+- 契约实现要点：
+  - `ui/edit` 会保留前端提交的完整 UI JSON 字符串，并把 `uiType/type` 合并回顶层，供 `ui/recover` 推断默认模板
+  - `ui/recover` 当前已支持：
+    - `ui_cover`
+    - `ui_menu`
+    - `ui_setup`
+    - `ui_review`
+    - `ui_record`
+  - `ui/setMallEntrance` 与 `game/selectEnterType` 通过回写 UI 树 JSON 中的 `isHostMall`、`isCover` 标记实现
+- 测试补充：
+  - `server/internal/httpapi/server_test.go` 新增覆盖：
+    - UI 创建
+    - UI 复制
+    - UI 树保存
+    - UI 正文保存
+    - UI 默认还原
+    - UI 删除
+    - 商城入口标记
+    - 封面入口切换
+- 验证结果：
+  - `"/Users/mengdongpeng/.local/toolchains/go-1.27.5/bin/go" test ./...` 已通过
 
 ## 待执行步骤
 
@@ -414,6 +460,57 @@
 - 当前判断：
   - 步骤 16 已形成最小闭环
   - 当前 M2 已补齐两块低风险写链路，接下来应回到步骤 14、15 完成 UI 写路径
+
+### 2026-12-15 14. 完成步骤 17 的剧情查找替换与剧本导入导出接口
+
+- 对应实施步骤：17
+- 存储层变更：
+  - `server/internal/storage/store.go` 新增 `ListStoryContents(ctx, gameID, ids)`，返回按节点 ID 索引的剧情正文映射。
+  - `server/internal/storage/memory/store.go` 与 `server/internal/storage/mysql/store.go` 均已实现：`ids` 为空返回该作品全部剧情节点，传入 `ids` 时只回传属于该作品的剧情节点，天然完成归属校验。
+- HTTP 接口变更：
+  - 新增路由与 handler：
+    - `GET /story/batchQuery`（`handleStoryBatchQuery`）
+    - `GET /edit/findAll`（`handleEditFindAll`）
+    - `POST /edit/replaceAll`（`handleEditReplaceAll`）
+  - 新增请求结构 `editReplaceAllRequest{ gameId, source, target, ids }`。
+- 契约实现要点：
+  - `story/batchQuery` 返回 `{ 节点ID: 正文 }` 映射，对应前端 `getAllStoryDataApi` 与导出全部剧情。
+  - `edit/findAll` 按 `source` 做子串匹配，返回命中的剧情节点 ID 数组，并用 `sort.Strings` 固定顺序；空 `source` 直接返回空数组而非全量。
+  - `edit/replaceAll` 用 `ids`（逗号分隔，空串表示整部作品）限定范围，仅替换命中关键词的节点，返回 `true`。
+  - 替换后**沿用前端已保存的 `word_count`**：字数由前端按事件流统计（`Code.tsx` 的 `totalFn`），Go 端不复刻该口径。
+- 测试补充（`server/internal/httpapi/server_test.go`）：
+  - 新增样本：同作品第二段剧情 `story-1002`、另一部作品 `2002` 及其剧情 `story-2002`，用于验证子集替换与跨作品隔离。
+  - 新增用例覆盖：batchQuery 全量与 ids 子集、缺失作品映射业务码、findAll 命中排序、空 `source` 返回空数组、findAll 跨作品隔离、replaceAll 整部作品、replaceAll 按 ids 子集、replaceAll 沿用字数、缺失 `source` 返回 400。
+- 验证结果：
+  - `"/Users/mengdongpeng/.local/toolchains/go-1.27.5/bin/go" test ./...` 已通过。
+  - 已重启本地 Go 服务（`127.0.0.1:8080`）并对 MySQL 数据做实测：`story/batchQuery`、`edit/findAll`、`edit/replaceAll` 均返回预期结果，替换后再次查询与还原均正确。
+- 当前判断：
+  - 步骤 17 的 HTTP 层与存储层已形成最小闭环，M2 首批写接口全部接通。
+  - 页面侧的导入 Excel/TXT、导出当前/全部剧情验收尚未在浏览器执行，可作为后续补验收项。
+
+### 2026-12-15 15. 补充接口层端到端验收脚本
+
+- 对应实施步骤：12、14、15、16、17（验收补齐）
+- 背景说明：
+  - 仓库无任何浏览器 e2e 基础设施（`package.json` 无 Playwright/Cypress 依赖，无 e2e 目录），无法做真实浏览器点击验收，因此本轮补的是**接口层**端到端验收。
+- 产出文件：
+  - `server/cmd/acceptance/main.go`（新建，`package main`）
+- 脚本设计：
+  - 只依赖正在运行的服务（默认 `http://127.0.0.1:8080`，可 `-base` 或 `AVG_ACCEPTANCE_BASE_URL` 覆盖）与真实 MySQL 数据，按前端真实请求形态调用。
+  - 目标作品默认 `1001`，可 `-game` 或 `AVG_ACCEPTANCE_GAME_ID` 覆盖；启动前先确认作品可读，避免对错误目标做破坏性写入。
+  - 可重复执行：运行前快照 setting / i18n / favor / UI 树，结束后 `restore` 还原现场并删除本次创建的临时节点；全部通过退出码 0，存在失败退出码 1。
+- 覆盖用例（共 35 项）：
+  - 步骤 12：`game/getInfo`、`font/queryList`、`team/login` 及 9 个读接口（ui/code/story queryList、setting/i18n/cheat/favor/resource/commodity）。
+  - 步骤 14/15：`ui/create`（无附加字段与带 `data` 两种）、`ui/query`、`ui/copy`（副本与原件一致）、`ui/editList` 写树回读、`ui/edit` 保存后回读含 `uiType`、`ui/recover` 返回封面模板、`ui/setMallEntrance`（校验 `isHostMall` 在目标节点且全局唯一）、`game/selectEnterType`（校验 `isCover` 唯一）、`enterType=0` 清空全部封面标记、`ui/del` 删除后回读为 `null`。
+  - 步骤 16：`setting/edit`、`i18n/edit` 保存后回读一致；`favor/add` 幂等（重复添加只保留一项）；`favor/del` 后不再包含。
+  - 步骤 17：创建 2 段含标签与 emoji 的剧情并保存；`story/batchQuery` 返回新剧情正文；`edit/findAll` 命中/空关键词返回空数组；`edit/replaceAll` 整部作品替换、保留多字节样本、沿用原字数、按 `ids` 仅替换子集。
+- 验证结果：
+  - `gofmt` 与 `go build ./cmd/acceptance` 均通过。
+  - 对运行中的本地服务（`127.0.0.1:8080`）执行 `go run ./cmd/acceptance -game 1001`：**35 项全部 PASS，退出码 0**。
+  - 还原后复查：剧情列表仍为原始 `story-1001`、`fe6d4f5403c0da07`，设置文档与收藏列表均恢复原状，无数据污染。
+- 当前判断：
+  - 步骤 12/14/15/16/17 的接口层验收已闭环，可作为回归基线复用。
+  - 浏览器侧（页面点击）真实交互验收仍未执行，属已知缺口；如后续引入 e2e 框架可在此基础上补页面级用例。
 
 ## 接手说明
 

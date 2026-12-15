@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -53,6 +54,36 @@ type storyEditRequest struct {
 	ID    string `json:"id"`    // 当前剧情节点 ID
 	Data  string `json:"data"`  // 当前剧情脚本原文
 	Total int    `json:"total"` // 前端统计出的剧情字数
+}
+
+type editReplaceAllRequest struct {
+	GameID string `json:"gameId"` // 前端 POST body 中的作品 ID
+	Source string `json:"source"` // 待替换的原文关键词
+	Target string `json:"target"` // 替换后的新文本
+	IDs    string `json:"ids"`    // 逗号分隔的剧情节点 ID，空串表示整部作品
+}
+
+type uiCreateRequest struct {
+	GameID string `json:"gameId"` // 前端 POST body 中的作品 ID
+	Type   int    `json:"type"`   // UI 类型模式，当前阶段仅兼容接收
+	Data   string `json:"data"`   // 对话框等节点会在创建时直接带上默认正文
+}
+
+type uiNodeRequest struct {
+	ID string `json:"id"` // 当前 UI 节点 ID
+}
+
+type uiEditRequest struct {
+	ID     string `json:"id"`     // 当前 UI 节点 ID
+	Data   string `json:"data"`   // 当前 UI 完整 JSON 字符串
+	Type   int    `json:"type"`   // UI 编辑模式，前端会原样透传
+	UIType string `json:"uiType"` // UI 模板类型，供 recover 推断默认值
+}
+
+type selectEnterTypeRequest struct {
+	GameID    string `json:"gameId"`    // 当前作品 ID
+	EnterID   string `json:"enterId"`   // 目标入口 UI 节点 ID
+	EnterType int    `json:"enterType"` // 0 取消封面入口，1 设置封面入口
 }
 
 // handleUIQueryList 返回 UI 目录树 JSON 文本。
@@ -294,6 +325,190 @@ func (s *Server) handleI18nEdit(w http.ResponseWriter, r *http.Request) {
 	s.handleGameDocumentEdit(w, r, storage.DocumentKindI18n)
 }
 
+// handleUICreate 创建新的 UI 节点并返回新 ID。
+func (s *Server) handleUICreate(w http.ResponseWriter, r *http.Request) {
+	var req uiCreateRequest // 请求体中的最小字段集合
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid json body", http.StatusBadRequest)
+		return
+	}
+
+	req.GameID = strings.TrimSpace(req.GameID)
+	if req.GameID == "" {
+		http.Error(w, "missing gameId", http.StatusBadRequest)
+		return
+	}
+
+	nodeID, err := s.store.CreateUINode(r.Context(), req.GameID, req.Data)
+	if mapStoreError(w, err, s.logger) {
+		return
+	}
+
+	writeSuccess(w, nodeID)
+}
+
+// handleUICopy 复制一个现有 UI 节点并返回新的节点 ID。
+func (s *Server) handleUICopy(w http.ResponseWriter, r *http.Request) {
+	var req uiNodeRequest // 请求体中的最小字段集合
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid json body", http.StatusBadRequest)
+		return
+	}
+
+	req.ID = strings.TrimSpace(req.ID)
+	if req.ID == "" {
+		http.Error(w, "missing id", http.StatusBadRequest)
+		return
+	}
+
+	nodeID, err := s.store.CopyUINode(r.Context(), req.ID)
+	if err != nil {
+		s.logger.Printf("copy ui content failed: %v", err)
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		return
+	}
+
+	writeSuccess(w, nodeID)
+}
+
+// handleUIEditList 保存整棵 UI 树 JSON。
+func (s *Server) handleUIEditList(w http.ResponseWriter, r *http.Request) {
+	var req treeEditRequest // 请求体中的最小字段集合
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid json body", http.StatusBadRequest)
+		return
+	}
+
+	req.GameID = strings.TrimSpace(req.GameID)
+	if req.GameID == "" {
+		http.Error(w, "missing gameId", http.StatusBadRequest)
+		return
+	}
+
+	if err := s.store.SaveTreeDocument(r.Context(), req.GameID, storage.TreeKindUI, req.Data); mapStoreError(w, err, s.logger) {
+		return
+	}
+
+	writeSuccess(w, true)
+}
+
+// handleUIEdit 保存单个 UI 节点详情。
+func (s *Server) handleUIEdit(w http.ResponseWriter, r *http.Request) {
+	var req uiEditRequest // 请求体中的最小字段集合
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid json body", http.StatusBadRequest)
+		return
+	}
+
+	req.ID = strings.TrimSpace(req.ID)
+	if req.ID == "" {
+		http.Error(w, "missing id", http.StatusBadRequest)
+		return
+	}
+
+	payload := normalizeUISavePayload(req.Data, req.Type, req.UIType) // 把 recover 所需元信息并回 UI JSON 顶层
+	if err := s.store.SaveUIContent(r.Context(), req.ID, payload); err != nil {
+		s.logger.Printf("save ui content failed: %v", err)
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		return
+	}
+
+	writeSuccess(w, true)
+}
+
+// handleUIRecover 返回当前 UI 节点对应的默认模板 JSON。
+func (s *Server) handleUIRecover(w http.ResponseWriter, r *http.Request) {
+	var req uiNodeRequest // 请求体中的最小字段集合
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid json body", http.StatusBadRequest)
+		return
+	}
+
+	req.ID = strings.TrimSpace(req.ID)
+	if req.ID == "" {
+		http.Error(w, "missing id", http.StatusBadRequest)
+		return
+	}
+
+	data, found, err := s.store.GetNodeContent(r.Context(), req.ID, storage.TreeKindUI)
+	if err != nil {
+		mapStoreError(w, err, s.logger)
+		return
+	}
+	if !found {
+		data = "null" // 未初始化 UI 也允许按节点 ID 推断默认模板
+	}
+
+	writeSuccess(w, recoverUIContent(req.ID, data))
+}
+
+// handleUISetMallEntrance 把指定 UI 节点标记为商城主入口。
+func (s *Server) handleUISetMallEntrance(w http.ResponseWriter, r *http.Request) {
+	var req uiNodeRequest // 请求体中的最小字段集合
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid json body", http.StatusBadRequest)
+		return
+	}
+
+	req.ID = strings.TrimSpace(req.ID)
+	if req.ID == "" {
+		http.Error(w, "missing id", http.StatusBadRequest)
+		return
+	}
+
+	gameID, found, err := s.store.FindUIGameID(r.Context(), req.ID)
+	if err != nil {
+		s.logger.Printf("find ui game id failed: %v", err)
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		return
+	}
+	if !found {
+		http.Error(w, "ui node not found", http.StatusBadRequest)
+		return
+	}
+
+	if err := s.updateUITreeFlag(r.Context(), gameID, "isHostMall", req.ID); mapStoreError(w, err, s.logger) {
+		return
+	}
+
+	writeSuccess(w, true)
+}
+
+// handleGameSelectEnterType 更新 UI 树上的封面入口标记。
+func (s *Server) handleGameSelectEnterType(w http.ResponseWriter, r *http.Request) {
+	var req selectEnterTypeRequest // 请求体中的最小字段集合
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid json body", http.StatusBadRequest)
+		return
+	}
+
+	req.GameID = strings.TrimSpace(req.GameID)
+	req.EnterID = strings.TrimSpace(req.EnterID)
+	if req.GameID == "" {
+		http.Error(w, "missing gameId", http.StatusBadRequest)
+		return
+	}
+	if req.EnterType != 0 && req.EnterType != 1 {
+		http.Error(w, "invalid enterType", http.StatusBadRequest)
+		return
+	}
+	if req.EnterType == 1 && req.EnterID == "" {
+		http.Error(w, "missing enterId", http.StatusBadRequest)
+		return
+	}
+
+	targetID := "" // enterType=0 时清空全部封面入口标记
+	if req.EnterType == 1 {
+		targetID = req.EnterID
+	}
+
+	if err := s.updateUITreeFlag(r.Context(), req.GameID, "isCover", targetID); mapStoreError(w, err, s.logger) {
+		return
+	}
+
+	writeSuccess(w, true)
+}
+
 // handleResourceQuery 返回素材窗口消费的分组 JSON 字符串。
 func (s *Server) handleResourceQuery(w http.ResponseWriter, r *http.Request) {
 	gameID := strings.TrimSpace(r.URL.Query().Get("gameId")) // 前端通过 query 传 gameId
@@ -528,6 +743,118 @@ func (s *Server) handleStoryWords(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeSuccess(w, data)
+}
+
+// handleStoryBatchQuery 返回指定作品下的剧情正文映射，前端导出全部剧本时消费。
+func (s *Server) handleStoryBatchQuery(w http.ResponseWriter, r *http.Request) {
+	gameID := strings.TrimSpace(r.URL.Query().Get("gameId")) // 前端通过 query 传 gameId
+	if gameID == "" {
+		http.Error(w, "missing gameId", http.StatusBadRequest)
+		return
+	}
+
+	ids := parseIDs(r.URL.Query().Get("ids")) // 前端通常不传 ids，此时返回该作品全部剧情
+	data, err := s.store.ListStoryContents(r.Context(), gameID, ids)
+	if mapStoreError(w, err, s.logger) {
+		return
+	}
+
+	writeSuccess(w, data)
+}
+
+// handleEditFindAll 返回剧情正文中包含指定关键词的节点 ID 列表。
+func (s *Server) handleEditFindAll(w http.ResponseWriter, r *http.Request) {
+	gameID := strings.TrimSpace(r.URL.Query().Get("gameId")) // 前端通过 query 传 gameId
+	if gameID == "" {
+		http.Error(w, "missing gameId", http.StatusBadRequest)
+		return
+	}
+
+	source := r.URL.Query().Get("source") // 关键词原样比对，保留大小写与空白
+	if source == "" {
+		// 空关键词无法定义命中语义，直接返回空结果而不是全量。
+		writeSuccess(w, []string{})
+		return
+	}
+
+	contents, err := s.store.ListStoryContents(r.Context(), gameID, nil)
+	if mapStoreError(w, err, s.logger) {
+		return
+	}
+
+	matched := make([]string, 0, len(contents)) // 命中的剧情节点 ID
+	for nodeID, data := range contents {
+		if strings.Contains(data, source) {
+			matched = append(matched, nodeID)
+		}
+	}
+	sort.Strings(matched) // 固定顺序，便于前端展示与测试断言
+
+	writeSuccess(w, matched)
+}
+
+// handleEditReplaceAll 批量替换指定作品下剧情节点的正文关键词。
+func (s *Server) handleEditReplaceAll(w http.ResponseWriter, r *http.Request) {
+	var req editReplaceAllRequest // 请求体中的最小字段集合
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid json body", http.StatusBadRequest)
+		return
+	}
+
+	req.GameID = strings.TrimSpace(req.GameID)
+	req.IDs = strings.TrimSpace(req.IDs)
+	if req.GameID == "" {
+		http.Error(w, "missing gameId", http.StatusBadRequest)
+		return
+	}
+	if req.Source == "" {
+		http.Error(w, "missing source", http.StatusBadRequest)
+		return
+	}
+
+	ids := parseIDs(req.IDs) // 空 ids 表示整部作品
+	contents, err := s.store.ListStoryContents(r.Context(), req.GameID, ids)
+	if mapStoreError(w, err, s.logger) {
+		return
+	}
+
+	// 字数由前端在保存时统计，这里替换后沿用原字数，避免 Go 端复制前端解析口径。
+	wordCounts, err := s.store.ListStoryWordCounts(r.Context(), req.GameID)
+	if mapStoreError(w, err, s.logger) {
+		return
+	}
+
+	for nodeID, data := range contents {
+		if !strings.Contains(data, req.Source) {
+			continue // 未命中关键词的剧情保持原样
+		}
+
+		replaced := strings.ReplaceAll(data, req.Source, req.Target) // 替换后的剧情正文
+		if err := s.store.SaveStoryContent(r.Context(), nodeID, replaced, wordCounts[nodeID]); err != nil {
+			s.logger.Printf("replace story content failed: %v", err)
+			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+			return
+		}
+	}
+
+	writeSuccess(w, true)
+}
+
+// handleUIDelete 删除单个 UI 节点正文。
+func (s *Server) handleUIDelete(w http.ResponseWriter, r *http.Request) {
+	nodeID := strings.TrimSpace(r.URL.Query().Get("id")) // 删除接口只透传节点 ID
+	if nodeID == "" {
+		http.Error(w, "missing id", http.StatusBadRequest)
+		return
+	}
+
+	if err := s.store.DeleteUIContent(r.Context(), nodeID); err != nil {
+		s.logger.Printf("delete ui content failed: %v", err)
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		return
+	}
+
+	writeSuccess(w, true)
 }
 
 // handleCodeDelete 删除单个函数节点正文。

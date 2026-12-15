@@ -355,6 +355,289 @@ func TestUIBatchQueryReturnsObject(t *testing.T) {
 	}
 }
 
+// TestUICreateReturnsNewID 验证 UI 创建返回新的节点 ID，且默认正文保持为字符串 "null"。
+func TestUICreateReturnsNewID(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	body := bytes.NewBufferString(`{"gameId":"1001"}`)
+	req := httptest.NewRequest(http.MethodPost, "/ui/create", body)
+	req.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("unexpected status code: got %d want %d", recorder.Code, http.StatusOK)
+	}
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, recorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var nodeID string // 新创建的 UI 节点 ID
+	mustDecodeJSON(t, envelope.Data, &nodeID)
+	if nodeID != "2001" {
+		t.Fatalf("unexpected node id: got %q want %q", nodeID, "2001")
+	}
+
+	queryReq := httptest.NewRequest(http.MethodGet, "/ui/query?id="+nodeID, nil)
+	queryRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(queryRecorder, queryReq)
+
+	mustDecodeJSON(t, queryRecorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected query success response, got message=%d", envelope.Message)
+	}
+
+	var dataString string // 新建 UI 的默认正文
+	mustDecodeJSON(t, envelope.Data, &dataString)
+	if dataString != "null" {
+		t.Fatalf("unexpected default ui payload: got %q want %q", dataString, "null")
+	}
+}
+
+// TestUICopyReturnsNewIDAndContent 验证 UI 复制后，新节点能读到原始正文。
+func TestUICopyReturnsNewIDAndContent(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	body := bytes.NewBufferString(`{"id":"ui-cover-1001"}`)
+	req := httptest.NewRequest(http.MethodPost, "/ui/copy", body)
+	req.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("unexpected status code: got %d want %d", recorder.Code, http.StatusOK)
+	}
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, recorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var nodeID string // 复制后返回的新节点 ID
+	mustDecodeJSON(t, envelope.Data, &nodeID)
+	if nodeID != "2001" {
+		t.Fatalf("unexpected copied node id: got %q want %q", nodeID, "2001")
+	}
+
+	queryReq := httptest.NewRequest(http.MethodGet, "/ui/query?id="+nodeID, nil)
+	queryRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(queryRecorder, queryReq)
+
+	mustDecodeJSON(t, queryRecorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected query success response, got message=%d", envelope.Message)
+	}
+
+	var dataString string // 复制后的 UI 正文
+	mustDecodeJSON(t, envelope.Data, &dataString)
+	if !bytes.Contains([]byte(dataString), []byte(`"bgImg"`)) {
+		t.Fatalf("expected copied ui payload, got %s", dataString)
+	}
+}
+
+// TestUIEditListPersistsTree 验证 UI 树保存后，查询能读到新树结构。
+func TestUIEditListPersistsTree(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	body := bytes.NewBufferString(`{"gameId":"1001","data":"[{\"key\":\"0-0\",\"title\":\"基础UI\",\"children\":[{\"key\":\"ui-cover-1001\",\"title\":\"封面\"},{\"key\":\"2002\",\"title\":\"新建界面\"}]}]"}`)
+	req := httptest.NewRequest(http.MethodPost, "/ui/editList", body)
+	req.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("unexpected status code: got %d want %d", recorder.Code, http.StatusOK)
+	}
+
+	queryReq := httptest.NewRequest(http.MethodGet, "/ui/queryList?gameId=1001", nil)
+	queryRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(queryRecorder, queryReq)
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, queryRecorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var dataString string // 被二次包装的 JSON 文本
+	mustDecodeJSON(t, envelope.Data, &dataString)
+	if !bytes.Contains([]byte(dataString), []byte(`"2002"`)) {
+		t.Fatalf("expected updated ui tree, got %s", dataString)
+	}
+}
+
+// TestUIEditPersistsContentAndMetadata 验证 UI 保存后，recover 所需的 uiType 元信息会一并落库。
+func TestUIEditPersistsContentAndMetadata(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	editBody := bytes.NewBufferString(`{"id":"ui-cover-1001","data":"{\"data\":{\"bgImg\":{\"url\":\"https://example.com/cover.png\"}},\"code\":\"demo\"}","type":2,"uiType":"ui_cover"}`)
+	editReq := httptest.NewRequest(http.MethodPost, "/ui/edit", editBody)
+	editReq.Header.Set("Content-Type", "application/json")
+	editRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(editRecorder, editReq)
+
+	if editRecorder.Code != http.StatusOK {
+		t.Fatalf("unexpected edit status code: got %d want %d", editRecorder.Code, http.StatusOK)
+	}
+
+	queryReq := httptest.NewRequest(http.MethodGet, "/ui/query?id=ui-cover-1001", nil)
+	queryRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(queryRecorder, queryReq)
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, queryRecorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected query success response, got message=%d", envelope.Message)
+	}
+
+	var dataString string // 保存后的 UI JSON 文本
+	mustDecodeJSON(t, envelope.Data, &dataString)
+	if !bytes.Contains([]byte(dataString), []byte(`"uiType":"ui_cover"`)) {
+		t.Fatalf("expected uiType metadata in payload, got %s", dataString)
+	}
+	if !bytes.Contains([]byte(dataString), []byte(`"url":"https://example.com/cover.png"`)) {
+		t.Fatalf("expected updated ui payload, got %s", dataString)
+	}
+}
+
+// TestUIRecoverReturnsDefaultPayload 验证 UI 还原会返回模板默认表单，而不是当前已保存内容。
+func TestUIRecoverReturnsDefaultPayload(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	editBody := bytes.NewBufferString(`{"id":"ui-cover-1001","data":"{\"data\":{\"bgImg\":{\"url\":\"https://example.com/custom.png\"}},\"code\":\"demo\"}","type":2,"uiType":"ui_cover"}`)
+	editReq := httptest.NewRequest(http.MethodPost, "/ui/edit", editBody)
+	editReq.Header.Set("Content-Type", "application/json")
+	editRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(editRecorder, editReq)
+
+	if editRecorder.Code != http.StatusOK {
+		t.Fatalf("unexpected edit status code: got %d want %d", editRecorder.Code, http.StatusOK)
+	}
+
+	recoverBody := bytes.NewBufferString(`{"id":"ui-cover-1001"}`)
+	recoverReq := httptest.NewRequest(http.MethodPost, "/ui/recover", recoverBody)
+	recoverReq.Header.Set("Content-Type", "application/json")
+	recoverRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recoverRecorder, recoverReq)
+
+	if recoverRecorder.Code != http.StatusOK {
+		t.Fatalf("unexpected recover status code: got %d want %d", recoverRecorder.Code, http.StatusOK)
+	}
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, recoverRecorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected recover success response, got message=%d", envelope.Message)
+	}
+
+	var dataString string // recover 返回的默认 UI JSON 文本
+	mustDecodeJSON(t, envelope.Data, &dataString)
+	if bytes.Contains([]byte(dataString), []byte(`custom.png`)) {
+		t.Fatalf("expected recover payload to drop custom value, got %s", dataString)
+	}
+	if !bytes.Contains([]byte(dataString), []byte(`"startBtn"`)) {
+		t.Fatalf("expected cover recover payload to contain default fields, got %s", dataString)
+	}
+}
+
+// TestUIDeleteRemovesContent 验证删除 UI 正文后，查询返回字符串 "null"。
+func TestUIDeleteRemovesContent(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	deleteReq := httptest.NewRequest(http.MethodDelete, "/ui/del?id=ui-cover-1001", nil)
+	deleteRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(deleteRecorder, deleteReq)
+
+	if deleteRecorder.Code != http.StatusOK {
+		t.Fatalf("unexpected delete status code: got %d want %d", deleteRecorder.Code, http.StatusOK)
+	}
+
+	queryReq := httptest.NewRequest(http.MethodGet, "/ui/query?id=ui-cover-1001", nil)
+	queryRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(queryRecorder, queryReq)
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, queryRecorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected query success response, got message=%d", envelope.Message)
+	}
+
+	var dataString string // 删除后的 UI 正文
+	mustDecodeJSON(t, envelope.Data, &dataString)
+	if dataString != "null" {
+		t.Fatalf("expected null ui content after delete, got %q", dataString)
+	}
+}
+
+// TestUISetMallEntranceUpdatesTree 验证设置商城入口会把 isHostMall 标记写回 UI 树。
+func TestUISetMallEntranceUpdatesTree(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	body := bytes.NewBufferString(`{"id":"ui-menu-1001"}`)
+	req := httptest.NewRequest(http.MethodPost, "/ui/setMallEntrance", body)
+	req.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("unexpected status code: got %d want %d", recorder.Code, http.StatusOK)
+	}
+
+	queryReq := httptest.NewRequest(http.MethodGet, "/ui/queryList?gameId=1001", nil)
+	queryRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(queryRecorder, queryReq)
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, queryRecorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected query success response, got message=%d", envelope.Message)
+	}
+
+	var dataString string // 写回后的 UI 树
+	mustDecodeJSON(t, envelope.Data, &dataString)
+	if !bytes.Contains([]byte(dataString), []byte(`"ui-menu-1001"`)) || !bytes.Contains([]byte(dataString), []byte(`"isHostMall":true`)) {
+		t.Fatalf("expected mall entrance flag in ui tree, got %s", dataString)
+	}
+}
+
+// TestGameSelectEnterTypeUpdatesCoverFlag 验证封面入口切换会清掉旧 isCover，并把新标记写到目标节点。
+func TestGameSelectEnterTypeUpdatesCoverFlag(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	body := bytes.NewBufferString(`{"gameId":"1001","enterId":"ui-record-1001","enterType":1}`)
+	req := httptest.NewRequest(http.MethodPost, "/game/selectEnterType", body)
+	req.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("unexpected status code: got %d want %d", recorder.Code, http.StatusOK)
+	}
+
+	queryReq := httptest.NewRequest(http.MethodGet, "/ui/queryList?gameId=1001", nil)
+	queryRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(queryRecorder, queryReq)
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, queryRecorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected query success response, got message=%d", envelope.Message)
+	}
+
+	var dataString string // 更新后的 UI 树
+	mustDecodeJSON(t, envelope.Data, &dataString)
+	if !bytes.Contains([]byte(dataString), []byte(`"ui-record-1001"`)) || !bytes.Contains([]byte(dataString), []byte(`"isCover":true`)) {
+		t.Fatalf("expected cover flag to move to target node, got %s", dataString)
+	}
+	if bytes.Count([]byte(dataString), []byte(`"isCover":true`)) != 1 {
+		t.Fatalf("expected old cover flag to be cleared, got %s", dataString)
+	}
+}
+
 // TestSettingQueryReturnsJSONString 验证作品设置按 JSON 字符串返回。
 func TestSettingQueryReturnsJSONString(t *testing.T) {
 	server := newTestServer() // 使用固定样本构造测试服务
@@ -923,7 +1206,270 @@ func TestStoryDeleteRemovesContent(t *testing.T) {
 	}
 }
 
-// newTestServer 构造一份只服务当前 3 个接口的测试实例。
+// TestStoryBatchQueryReturnsScopedStoryMap 验证导出剧本时按作品返回剧情正文映射。
+func TestStoryBatchQueryReturnsScopedStoryMap(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	req := httptest.NewRequest(http.MethodGet, "/story/batchQuery?gameId=1001", nil)
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("unexpected status code: got %d want %d", recorder.Code, http.StatusOK)
+	}
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, recorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var storyMap map[string]string // 按节点 ID 索引的剧情正文
+	mustDecodeJSON(t, envelope.Data, &storyMap)
+	if len(storyMap) != 2 {
+		t.Fatalf("unexpected story count: got %d want %d", len(storyMap), 2)
+	}
+	if storyMap["story-1001"] == "" || storyMap["story-1002"] == "" {
+		t.Fatalf("expected both story nodes in payload, got %#v", storyMap)
+	}
+	if _, leaked := storyMap["story-2002"]; leaked {
+		t.Fatalf("expected story batch query to be scoped to the given game")
+	}
+}
+
+// TestStoryBatchQueryWithIDsReturnsSubset 验证传入 ids 时只回传指定剧情节点。
+func TestStoryBatchQueryWithIDsReturnsSubset(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	req := httptest.NewRequest(http.MethodGet, "/story/batchQuery?gameId=1001&ids=story-1001", nil)
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, req)
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, recorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var storyMap map[string]string // 按节点 ID 索引的剧情正文
+	mustDecodeJSON(t, envelope.Data, &storyMap)
+	if len(storyMap) != 1 || storyMap["story-1001"] == "" {
+		t.Fatalf("expected only story-1001 in payload, got %#v", storyMap)
+	}
+}
+
+// TestStoryBatchQueryMapsMissingGameToBusinessError 验证跨作品访问时落回业务错误码。
+func TestStoryBatchQueryMapsMissingGameToBusinessError(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	req := httptest.NewRequest(http.MethodGet, "/story/batchQuery?gameId=9999", nil)
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, req)
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, recorder.Body.Bytes(), &envelope)
+	if envelope.Success {
+		t.Fatalf("expected business error response")
+	}
+	if envelope.Message != messageNotOwner {
+		t.Fatalf("unexpected business code: got %d want %d", envelope.Message, messageNotOwner)
+	}
+}
+
+// TestEditFindAllReturnsSortedMatchedIDs 验证查找返回命中的剧情节点 ID 列表。
+func TestEditFindAllReturnsSortedMatchedIDs(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	req := httptest.NewRequest(http.MethodGet, "/edit/findAll?gameId=1001&source=showDialog", nil)
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("unexpected status code: got %d want %d", recorder.Code, http.StatusOK)
+	}
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, recorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var matched []string // 命中的剧情节点 ID
+	mustDecodeJSON(t, envelope.Data, &matched)
+	if len(matched) != 2 || matched[0] != "story-1001" || matched[1] != "story-1002" {
+		t.Fatalf("unexpected matched ids: got %#v", matched)
+	}
+}
+
+// TestEditFindAllEmptySourceReturnsEmptyArray 验证空关键词返回空数组而不是全量命中。
+func TestEditFindAllEmptySourceReturnsEmptyArray(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	req := httptest.NewRequest(http.MethodGet, "/edit/findAll?gameId=1001", nil)
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, req)
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, recorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var matched []string // 空命中结果
+	mustDecodeJSON(t, envelope.Data, &matched)
+	if len(matched) != 0 {
+		t.Fatalf("expected no matched ids for empty source, got %#v", matched)
+	}
+}
+
+// TestEditFindAllDoesNotLeakAcrossGames 验证查找只在指定作品范围内命中。
+func TestEditFindAllDoesNotLeakAcrossGames(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	req := httptest.NewRequest(http.MethodGet, "/edit/findAll?gameId=2002&source=hello", nil)
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, req)
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, recorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var matched []string // 命中的剧情节点 ID
+	mustDecodeJSON(t, envelope.Data, &matched)
+	if len(matched) != 1 || matched[0] != "story-2002" {
+		t.Fatalf("expected only story-2002 for game 2002, got %#v", matched)
+	}
+}
+
+// TestEditReplaceAllReplacesWholeGame 验证不传 ids 时替换整部作品内命中的剧情。
+func TestEditReplaceAllReplacesWholeGame(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	body := bytes.NewBufferString(`{"gameId":"1001","source":"showDialog","target":"openDialog"}`)
+	req := httptest.NewRequest(http.MethodPost, "/edit/replaceAll", body)
+	req.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("unexpected status code: got %d want %d", recorder.Code, http.StatusOK)
+	}
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, recorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var replaced bool // 替换结果标记
+	mustDecodeJSON(t, envelope.Data, &replaced)
+	if !replaced {
+		t.Fatalf("expected replaceAll to return true")
+	}
+
+	storyMap := mustFetchStoryMap(t, server, "/story/batchQuery?gameId=1001")
+	if !bytes.Contains([]byte(storyMap["story-1001"]), []byte("openDialog")) {
+		t.Fatalf("expected story-1001 to be replaced, got %q", storyMap["story-1001"])
+	}
+	if !bytes.Contains([]byte(storyMap["story-1002"]), []byte("openDialog")) {
+		t.Fatalf("expected story-1002 to be replaced, got %q", storyMap["story-1002"])
+	}
+
+	otherMap := mustFetchStoryMap(t, server, "/story/batchQuery?gameId=2002")
+	if bytes.Contains([]byte(otherMap["story-2002"]), []byte("openDialog")) {
+		t.Fatalf("expected cross-game story to stay untouched, got %q", otherMap["story-2002"])
+	}
+}
+
+// TestEditReplaceAllWithIDsReplacesSubset 验证传入 ids 时只替换指定的剧情节点。
+func TestEditReplaceAllWithIDsReplacesSubset(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	body := bytes.NewBufferString(`{"gameId":"1001","source":"showDialog","target":"openDialog","ids":"story-1001"}`)
+	req := httptest.NewRequest(http.MethodPost, "/edit/replaceAll", body)
+	req.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, req)
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, recorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	storyMap := mustFetchStoryMap(t, server, "/story/batchQuery?gameId=1001")
+	if !bytes.Contains([]byte(storyMap["story-1001"]), []byte("openDialog")) {
+		t.Fatalf("expected story-1001 to be replaced, got %q", storyMap["story-1001"])
+	}
+	if bytes.Contains([]byte(storyMap["story-1002"]), []byte("openDialog")) {
+		t.Fatalf("expected story-1002 to stay untouched, got %q", storyMap["story-1002"])
+	}
+}
+
+// TestEditReplaceAllPreservesWordCount 验证替换后沿用前端已保存的字数。
+func TestEditReplaceAllPreservesWordCount(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	body := bytes.NewBufferString(`{"gameId":"1001","source":"showDialog","target":"openDialog"}`)
+	req := httptest.NewRequest(http.MethodPost, "/edit/replaceAll", body)
+	req.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, req)
+
+	wordsReq := httptest.NewRequest(http.MethodGet, "/story/words?gameId=1001", nil)
+	wordsRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(wordsRecorder, wordsReq)
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, wordsRecorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var wordMap map[string]int // 替换后的剧情字数字典
+	mustDecodeJSON(t, envelope.Data, &wordMap)
+	if wordMap["story-1001"] != 13 || wordMap["story-1002"] != 14 {
+		t.Fatalf("expected original word counts to be preserved, got %#v", wordMap)
+	}
+}
+
+// TestEditReplaceAllRejectsMissingSource 验证缺失关键词时拒绝请求。
+func TestEditReplaceAllRejectsMissingSource(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	body := bytes.NewBufferString(`{"gameId":"1001","target":"openDialog"}`)
+	req := httptest.NewRequest(http.MethodPost, "/edit/replaceAll", body)
+	req.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("unexpected status code: got %d want %d", recorder.Code, http.StatusBadRequest)
+	}
+}
+
+// mustFetchStoryMap 读取指定路径返回的剧情正文映射，供替换类测试复用。
+func mustFetchStoryMap(t *testing.T, server *Server, path string) map[string]string {
+	t.Helper()
+
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, req)
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, recorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var storyMap map[string]string // 按节点 ID 索引的剧情正文
+	mustDecodeJSON(t, envelope.Data, &storyMap)
+	return storyMap
+}
+
+// newTestServer 构造一份覆盖当前已接通接口的测试实例。
 func newTestServer() *Server {
 	store := memory.NewStore(memory.Seed{
 		Games: map[string]storage.GameInfo{
@@ -934,6 +1480,14 @@ func newTestServer() *Server {
 				GameTraditionalName: "演示作品 A",     // 繁体标题
 				GameEnglishName:     "Demo A",     // 英文标题
 				GameLang:            "zh-CN",      // 默认语言
+			},
+			"2002": {
+				ID:                  2002,       // 第二部作品，用于验证跨作品的剧情隔离
+				Resolution:          "vertical", // 竖屏样本
+				GameName:            "演示作品 B",   // 简体标题
+				GameTraditionalName: "演示作品 B",   // 繁体标题
+				GameEnglishName:     "Demo B",   // 英文标题
+				GameLang:            "zh-CN",    // 默认语言
 			},
 		},
 		TeamLogins: map[string]map[string]storage.TeamLogin{
@@ -956,7 +1510,7 @@ func newTestServer() *Server {
 		},
 		Trees: map[string]map[string]string{
 			"1001": {
-				storage.TreeKindUI:    `[{"key":"0-0","title":"基础UI","children":[{"key":"0-0-0","title":"基础界面","children":[{"key":"ui-cover-1001","title":"封面"},{"key":"ui-record-1001","title":"存档"},{"key":"ui-review-1001","title":"回顾"},{"key":"ui-setup-1001","title":"设置"},{"key":"ui-menu-1001","title":"菜单"}]}]},{"key":"0-1","title":"高级UI","children":[]},{"key":"0-2","title":"对话框","children":[]},{"key":"0-3","title":"视频分支界面","children":[]}]`,
+				storage.TreeKindUI:    `[{"key":"0-0","title":"基础UI","children":[{"key":"0-0-0","title":"基础界面","children":[{"key":"ui-cover-1001","title":"封面","isCover":true},{"key":"ui-record-1001","title":"存档"},{"key":"ui-review-1001","title":"回顾"},{"key":"ui-setup-1001","title":"设置"},{"key":"ui-menu-1001","title":"菜单"}]}]},{"key":"0-1","title":"高级UI","children":[]},{"key":"0-2","title":"对话框","children":[]},{"key":"0-3","title":"视频分支界面","children":[]}]`,
 				storage.TreeKindCode:  `[{"key":"0-0","title":"函数","children":[{"key":"code-1001","title":"function1"}]}]`,
 				storage.TreeKindStory: `[{"key":"0-0","title":"剧情","children":[{"key":"story-1001","title":"剧情1"}]}]`,
 			},
@@ -965,7 +1519,7 @@ func newTestServer() *Server {
 			"ui-cover-1001": {
 				GameID: "1001", // 所属作品
 				Kind:   storage.TreeKindUI,
-				Data:   `{"data":{"bgImg":{"height":720,"width":1280,"name":"","url":"","id":"","x":0,"y":0,"h":720,"w":1280}}}`,
+				Data:   `{"data":{"bgImg":{"height":720,"width":1280,"name":"","url":"","id":"","x":0,"y":0,"h":720,"w":1280}},"uiType":"ui_cover","type":2}`,
 			},
 			"code-1001": {
 				GameID: "1001", // 所属作品
@@ -977,6 +1531,18 @@ func newTestServer() *Server {
 				Kind:      storage.TreeKindStory,
 				Data:      "// demo story\nshowDialog(\"hello\")",
 				WordCount: 13,
+			},
+			"story-1002": {
+				GameID:    "1001", // 同作品第二段剧情，用于验证按 ids 子集替换
+				Kind:      storage.TreeKindStory,
+				Data:      "// second story\nshowDialog(\"world\")",
+				WordCount: 14,
+			},
+			"story-2002": {
+				GameID:    "2002", // 属于另一部作品，用于验证查找替换的跨作品隔离
+				Kind:      storage.TreeKindStory,
+				Data:      "// other story\nshowDialog(\"hello\")",
+				WordCount: 12,
 			},
 		},
 		Documents: map[string]map[string]string{

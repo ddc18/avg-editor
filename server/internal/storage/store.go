@@ -81,12 +81,18 @@ type BootstrapStore interface {
 	GetTreeDocument(ctx context.Context, gameID string, treeKind string) (string, error)
 	GetNodeContent(ctx context.Context, nodeID string, contentKind string) (string, bool, error)
 	ListUINodeContents(ctx context.Context, gameID string, ids []string) (map[string]string, error)
+	ListStoryContents(ctx context.Context, gameID string, ids []string) (map[string]string, error)
+	CreateUINode(ctx context.Context, gameID string, data string) (string, error)
+	CopyUINode(ctx context.Context, nodeID string) (string, error)
+	FindUIGameID(ctx context.Context, nodeID string) (string, bool, error)
 	CreateCodeNode(ctx context.Context, gameID string) (string, error)
 	CreateStoryNode(ctx context.Context, gameID string) (string, error)
 	SaveTreeDocument(ctx context.Context, gameID string, treeKind string, data string) error
+	SaveUIContent(ctx context.Context, nodeID string, data string) error
 	SaveCodeContent(ctx context.Context, nodeID string, data string) error
 	SaveStoryContent(ctx context.Context, nodeID string, data string, wordCount int) error
 	ListStoryWordCounts(ctx context.Context, gameID string) (map[string]int, error)
+	DeleteUIContent(ctx context.Context, nodeID string) error
 	DeleteCodeContent(ctx context.Context, nodeID string) error
 	DeleteStoryContent(ctx context.Context, nodeID string) error
 	GetGameDocument(ctx context.Context, gameID string, documentKind string) (string, error)

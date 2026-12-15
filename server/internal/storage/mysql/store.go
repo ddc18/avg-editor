@@ -212,6 +212,155 @@ WHERE game_external_id = ? AND content_kind = ?
 	return result, nil
 }
 
+// ListStoryContents 查询指定作品下的剧情正文映射，ids 为空时返回全部。
+func (s *Store) ListStoryContents(ctx context.Context, gameID string, ids []string) (map[string]string, error) {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return nil, err
+	}
+
+	args := []any{gameID, storage.TreeKindStory} // 查询参数
+	queryBuilder := strings.Builder{}            // 动态拼接批量查询 SQL
+	queryBuilder.WriteString(`
+SELECT node_id, data
+FROM editor_node_contents
+WHERE game_external_id = ? AND content_kind = ?
+`)
+
+	if len(ids) > 0 {
+		queryBuilder.WriteString("AND node_id IN (")
+		for index, nodeID := range ids {
+			if index > 0 {
+				queryBuilder.WriteString(",")
+			}
+			queryBuilder.WriteString("?")
+			args = append(args, nodeID)
+		}
+		queryBuilder.WriteString(")\n")
+	}
+	queryBuilder.WriteString("ORDER BY node_id ASC")
+
+	rows, err := s.db.QueryContext(ctx, queryBuilder.String(), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	result := make(map[string]string) // 剧情正文返回映射
+	for rows.Next() {
+		var nodeID string // 节点 ID
+		var data string   // 剧情正文文本
+		if err := rows.Scan(&nodeID, &data); err != nil {
+			return nil, err
+		}
+		result[nodeID] = data
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return result, nil
+}
+
+// CreateUINode 创建新的 UI 节点，并预留可 JSON.parse 的默认正文。
+func (s *Store) CreateUINode(ctx context.Context, gameID string, data string) (string, error) {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return "", err
+	}
+
+	if strings.TrimSpace(data) == "" {
+		data = "null" // 未初始化 UI 详情时，让前端走 JSON.parse("null") 的默认回退。
+	}
+
+	nodeID, err := newNodeID()
+	if err != nil {
+		return "", err
+	}
+
+	const query = `
+INSERT INTO editor_node_contents (node_id, game_external_id, content_kind, data, word_count)
+VALUES (?, ?, ?, ?, 0)
+`
+
+	if _, err := s.db.ExecContext(ctx, query, nodeID, gameID, storage.TreeKindUI, data); err != nil {
+		return "", err
+	}
+
+	return nodeID, nil
+}
+
+// CopyUINode 复制一个现有 UI 节点正文并返回新的节点 ID。
+func (s *Store) CopyUINode(ctx context.Context, nodeID string) (string, error) {
+	const sourceQuery = `
+SELECT game_external_id, data
+FROM editor_node_contents
+WHERE node_id = ? AND content_kind = ?
+LIMIT 1
+`
+
+	var gameID string // 原始 UI 所属作品 ID
+	var data string   // 原始 UI 详情 JSON 文本
+	err := s.db.QueryRowContext(ctx, sourceQuery, nodeID, storage.TreeKindUI).Scan(&gameID, &data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("ui node %s not found", nodeID)
+	}
+	if err != nil {
+		return "", err
+	}
+
+	newNodeID, err := newNodeID()
+	if err != nil {
+		return "", err
+	}
+
+	const insertQuery = `
+INSERT INTO editor_node_contents (node_id, game_external_id, content_kind, data, word_count)
+VALUES (?, ?, ?, ?, 0)
+`
+
+	if _, err := s.db.ExecContext(ctx, insertQuery, newNodeID, gameID, storage.TreeKindUI, data); err != nil {
+		return "", err
+	}
+
+	return newNodeID, nil
+}
+
+// FindUIGameID 通过 UI 节点 ID 反查所属作品 ID。
+func (s *Store) FindUIGameID(ctx context.Context, nodeID string) (string, bool, error) {
+	const contentQuery = `
+SELECT game_external_id
+FROM editor_node_contents
+WHERE node_id = ? AND content_kind = ?
+LIMIT 1
+`
+
+	var gameID string // UI 正文记录关联的作品 ID
+	err := s.db.QueryRowContext(ctx, contentQuery, nodeID, storage.TreeKindUI).Scan(&gameID)
+	if err == nil {
+		return gameID, true, nil
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", false, err
+	}
+
+	const treeQuery = `
+SELECT game_external_id
+FROM editor_tree_documents
+WHERE tree_kind = ? AND data LIKE ?
+LIMIT 1
+`
+
+	likePattern := `%"` + nodeID + `"%` // 尚未保存正文的 UI 节点，通过树结构反查作品归属
+	err = s.db.QueryRowContext(ctx, treeQuery, storage.TreeKindUI, likePattern).Scan(&gameID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+
+	return gameID, true, nil
+}
+
 // CreateCodeNode 创建新的函数节点并预留空正文。
 func (s *Store) CreateCodeNode(ctx context.Context, gameID string) (string, error) {
 	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
@@ -273,6 +422,29 @@ ON DUPLICATE KEY UPDATE
 
 	_, err := s.db.ExecContext(ctx, query, gameID, treeKind, data)
 	return err
+}
+
+// SaveUIContent 更新 UI 表单 JSON 文本。
+func (s *Store) SaveUIContent(ctx context.Context, nodeID string, data string) error {
+	const query = `
+UPDATE editor_node_contents
+SET data = ?
+WHERE node_id = ? AND content_kind = ?
+`
+
+	result, err := s.db.ExecContext(ctx, query, data, nodeID, storage.TreeKindUI)
+	if err != nil {
+		return err
+	}
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rowsAffected == 0 {
+		return fmt.Errorf("ui node %s not found", nodeID)
+	}
+
+	return nil
 }
 
 // SaveCodeContent 更新函数正文。
@@ -354,6 +526,17 @@ ORDER BY node_id ASC
 	}
 
 	return result, nil
+}
+
+// DeleteUIContent 删除指定 UI 节点正文。
+func (s *Store) DeleteUIContent(ctx context.Context, nodeID string) error {
+	const query = `
+DELETE FROM editor_node_contents
+WHERE node_id = ? AND content_kind = ?
+`
+
+	_, err := s.db.ExecContext(ctx, query, nodeID, storage.TreeKindUI)
+	return err
 }
 
 // DeleteCodeContent 删除指定函数节点正文。

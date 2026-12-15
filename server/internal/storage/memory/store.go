@@ -165,6 +165,89 @@ func (s *Store) ListUINodeContents(ctx context.Context, gameID string, ids []str
 	return result, nil
 }
 
+// ListStoryContents 返回指定作品下的剧情正文映射，ids 为空时返回全部。
+func (s *Store) ListStoryContents(ctx context.Context, gameID string, ids []string) (map[string]string, error) {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return nil, err
+	}
+
+	result := make(map[string]string) // 剧情正文返回映射
+	if len(ids) == 0 {
+		for nodeID, content := range s.contents {
+			if content.GameID == gameID && content.Kind == storage.TreeKindStory {
+				result[nodeID] = content.Data
+			}
+		}
+		return result, nil
+	}
+
+	// 指定 ids 时只回传属于当前作品的剧情节点，天然完成归属校验。
+	for _, nodeID := range ids {
+		if content, ok := s.contents[nodeID]; ok && content.GameID == gameID && content.Kind == storage.TreeKindStory {
+			result[nodeID] = content.Data
+		}
+	}
+
+	return result, nil
+}
+
+// CreateUINode 创建一个新的 UI 节点，并为前端保留可 JSON.parse 的默认正文。
+func (s *Store) CreateUINode(ctx context.Context, gameID string, data string) (string, error) {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return "", err
+	}
+
+	if strings.TrimSpace(data) == "" {
+		data = "null" // 未初始化 UI 详情时，让前端走 JSON.parse("null") 的默认回退。
+	}
+
+	nextID := atomic.AddUint64(&s.nextNodeID, 1) // 为新 UI 分配唯一节点 ID
+	nodeID := strconv.FormatUint(nextID, 10)     // 前端消费的节点 ID 字符串
+	s.contents[nodeID] = SeedContent{
+		GameID:    gameID,             // 记录 UI 所属作品，便于入口标记回写树结构
+		Kind:      storage.TreeKindUI, // 当前节点详情类型固定为 UI
+		Data:      data,               // 保留前端提交的原始 UI JSON 字符串
+		WordCount: 0,                  // UI 节点不使用字数字段
+	}
+
+	return nodeID, nil
+}
+
+// CopyUINode 复制一个现有 UI 节点正文并返回新的节点 ID。
+func (s *Store) CopyUINode(_ context.Context, nodeID string) (string, error) {
+	content, ok := s.contents[nodeID] // 原始 UI 节点详情
+	if !ok || content.Kind != storage.TreeKindUI {
+		return "", fmt.Errorf("ui node %s not found", nodeID)
+	}
+
+	nextID := atomic.AddUint64(&s.nextNodeID, 1) // 为复制结果分配新的节点 ID
+	newNodeID := strconv.FormatUint(nextID, 10)  // 前端消费的复制节点 ID
+	s.contents[newNodeID] = SeedContent{
+		GameID:    content.GameID,     // 复制后的 UI 仍属于同一个作品
+		Kind:      storage.TreeKindUI, // 复制后的详情类型保持 UI
+		Data:      content.Data,       // 完整复用原始 UI JSON 字符串
+		WordCount: 0,                  // UI 节点不使用字数字段
+	}
+
+	return newNodeID, nil
+}
+
+// FindUIGameID 通过 UI 节点 ID 反查所属作品 ID。
+func (s *Store) FindUIGameID(_ context.Context, nodeID string) (string, bool, error) {
+	if content, ok := s.contents[nodeID]; ok && content.Kind == storage.TreeKindUI {
+		return content.GameID, true, nil // 已有 UI 正文时直接返回所属作品
+	}
+
+	for gameID, treeByKind := range s.trees {
+		treeData := treeByKind[storage.TreeKindUI] // 当前作品的 UI 树 JSON
+		if strings.Contains(treeData, `"`+nodeID+`"`) {
+			return gameID, true, nil // 尚未保存正文的 UI 也可通过树结构反查归属
+		}
+	}
+
+	return "", false, nil
+}
+
 // CreateCodeNode 创建一个新的函数节点并预留空正文。
 func (s *Store) CreateCodeNode(ctx context.Context, gameID string) (string, error) {
 	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
@@ -200,6 +283,21 @@ func (s *Store) SaveTreeDocument(ctx context.Context, gameID string, treeKind st
 		s.trees[gameID] = map[string]string{} // 首次写入时初始化作品树集合
 	}
 	s.trees[gameID][treeKind] = data // 覆盖保存整份目录 JSON
+	return nil
+}
+
+// SaveUIContent 保存 UI 表单 JSON 文本。
+func (s *Store) SaveUIContent(_ context.Context, nodeID string, data string) error {
+	content, ok := s.contents[nodeID] // 当前 UI 节点详情
+	if !ok {
+		return fmt.Errorf("ui node %s not found", nodeID)
+	}
+	if content.Kind != storage.TreeKindUI {
+		return fmt.Errorf("node %s is not a ui node", nodeID)
+	}
+
+	content.Data = data // 保留前端当前提交的完整 UI JSON 字符串
+	s.contents[nodeID] = content
 	return nil
 }
 
@@ -248,6 +346,14 @@ func (s *Store) ListStoryWordCounts(ctx context.Context, gameID string) (map[str
 	}
 
 	return result, nil
+}
+
+// DeleteUIContent 删除指定 UI 节点正文。
+func (s *Store) DeleteUIContent(_ context.Context, nodeID string) error {
+	if content, ok := s.contents[nodeID]; ok && content.Kind == storage.TreeKindUI {
+		delete(s.contents, nodeID) // 当前阶段只删正文，不改树结构
+	}
+	return nil
 }
 
 // DeleteCodeContent 删除指定函数节点正文。
