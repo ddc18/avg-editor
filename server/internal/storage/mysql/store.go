@@ -212,6 +212,29 @@ WHERE game_external_id = ? AND content_kind = ?
 	return result, nil
 }
 
+// CreateCodeNode 创建新的函数节点并预留空正文。
+func (s *Store) CreateCodeNode(ctx context.Context, gameID string) (string, error) {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return "", err
+	}
+
+	nodeID, err := newNodeID()
+	if err != nil {
+		return "", err
+	}
+
+	const query = `
+INSERT INTO editor_node_contents (node_id, game_external_id, content_kind, data, word_count)
+VALUES (?, ?, ?, '', 0)
+`
+
+	if _, err := s.db.ExecContext(ctx, query, nodeID, gameID, storage.TreeKindCode); err != nil {
+		return "", err
+	}
+
+	return nodeID, nil
+}
+
 // CreateStoryNode 创建新的剧情节点并预留空正文。
 func (s *Store) CreateStoryNode(ctx context.Context, gameID string) (string, error) {
 	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
@@ -250,6 +273,29 @@ ON DUPLICATE KEY UPDATE
 
 	_, err := s.db.ExecContext(ctx, query, gameID, treeKind, data)
 	return err
+}
+
+// SaveCodeContent 更新函数正文。
+func (s *Store) SaveCodeContent(ctx context.Context, nodeID string, data string) error {
+	const query = `
+UPDATE editor_node_contents
+SET data = ?
+WHERE node_id = ? AND content_kind = ?
+`
+
+	result, err := s.db.ExecContext(ctx, query, data, nodeID, storage.TreeKindCode)
+	if err != nil {
+		return err
+	}
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rowsAffected == 0 {
+		return fmt.Errorf("code node %s not found", nodeID)
+	}
+
+	return nil
 }
 
 // SaveStoryContent 更新剧情正文和字数。
@@ -310,6 +356,17 @@ ORDER BY node_id ASC
 	return result, nil
 }
 
+// DeleteCodeContent 删除指定函数节点正文。
+func (s *Store) DeleteCodeContent(ctx context.Context, nodeID string) error {
+	const query = `
+DELETE FROM editor_node_contents
+WHERE node_id = ? AND content_kind = ?
+`
+
+	_, err := s.db.ExecContext(ctx, query, nodeID, storage.TreeKindCode)
+	return err
+}
+
 // DeleteStoryContent 删除指定剧情节点正文。
 func (s *Store) DeleteStoryContent(ctx context.Context, nodeID string) error {
 	const query = `
@@ -346,6 +403,23 @@ LIMIT 1
 	return data, nil
 }
 
+// SaveGameDocument 保存指定作品下的作品级文档字符串。
+func (s *Store) SaveGameDocument(ctx context.Context, gameID string, documentKind string, data string) error {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return err
+	}
+
+	const query = `
+INSERT INTO editor_game_documents (game_external_id, document_kind, data)
+VALUES (?, ?, ?)
+ON DUPLICATE KEY UPDATE
+	data = VALUES(data)
+`
+
+	_, err := s.db.ExecContext(ctx, query, gameID, documentKind, data)
+	return err
+}
+
 // ListFavorItems 返回指定作品下的常用组件列表。
 func (s *Store) ListFavorItems(ctx context.Context, gameID string) ([]string, error) {
 	data, err := s.GetGameDocument(ctx, gameID, storage.DocumentKindFavor)
@@ -362,6 +436,59 @@ func (s *Store) ListFavorItems(ctx context.Context, gameID string) ([]string, er
 	}
 
 	return items, nil
+}
+
+// AddFavorItem 追加一条常用组件，已存在时保持幂等。
+func (s *Store) AddFavorItem(ctx context.Context, gameID string, name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return fmt.Errorf("missing favor name")
+	}
+
+	items, err := s.ListFavorItems(ctx, gameID)
+	if err != nil {
+		return err
+	}
+	for _, item := range items {
+		if item == name {
+			return nil // 已存在时直接返回，避免重复写入
+		}
+	}
+
+	items = append(items, name)         // 追加新的常用组件名
+	payload, err := json.Marshal(items) // 回写为前端当前消费的 JSON 数组
+	if err != nil {
+		return err
+	}
+
+	return s.SaveGameDocument(ctx, gameID, storage.DocumentKindFavor, string(payload))
+}
+
+// DeleteFavorItem 删除一条常用组件，缺失时保持幂等。
+func (s *Store) DeleteFavorItem(ctx context.Context, gameID string, name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return fmt.Errorf("missing favor name")
+	}
+
+	items, err := s.ListFavorItems(ctx, gameID)
+	if err != nil {
+		return err
+	}
+
+	filtered := make([]string, 0, len(items)) // 删除后的常用组件数组
+	for _, item := range items {
+		if item != name {
+			filtered = append(filtered, item)
+		}
+	}
+
+	payload, err := json.Marshal(filtered) // 回写为前端当前消费的 JSON 数组
+	if err != nil {
+		return err
+	}
+
+	return s.SaveGameDocument(ctx, gameID, storage.DocumentKindFavor, string(payload))
 }
 
 // ListResourceGroups 返回指定类型的资源分组列表。

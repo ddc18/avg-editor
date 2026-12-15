@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync/atomic"
 
 	"avg-editor-html/server/internal/storage"
@@ -164,6 +165,19 @@ func (s *Store) ListUINodeContents(ctx context.Context, gameID string, ids []str
 	return result, nil
 }
 
+// CreateCodeNode 创建一个新的函数节点并预留空正文。
+func (s *Store) CreateCodeNode(ctx context.Context, gameID string) (string, error) {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return "", err
+	}
+
+	nextID := atomic.AddUint64(&s.nextNodeID, 1)                                                         // 为新函数分配唯一节点 ID
+	nodeID := strconv.FormatUint(nextID, 10)                                                             // 前端消费的节点 ID 字符串
+	s.contents[nodeID] = SeedContent{GameID: gameID, Kind: storage.TreeKindCode, Data: "", WordCount: 0} // 预留空正文
+
+	return nodeID, nil
+}
+
 // CreateStoryNode 创建一个新的剧情节点并预留空正文。
 func (s *Store) CreateStoryNode(ctx context.Context, gameID string) (string, error) {
 	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
@@ -186,6 +200,21 @@ func (s *Store) SaveTreeDocument(ctx context.Context, gameID string, treeKind st
 		s.trees[gameID] = map[string]string{} // 首次写入时初始化作品树集合
 	}
 	s.trees[gameID][treeKind] = data // 覆盖保存整份目录 JSON
+	return nil
+}
+
+// SaveCodeContent 保存函数正文。
+func (s *Store) SaveCodeContent(_ context.Context, nodeID string, data string) error {
+	content, ok := s.contents[nodeID] // 当前函数节点详情
+	if !ok {
+		return fmt.Errorf("code node %s not found", nodeID)
+	}
+	if content.Kind != storage.TreeKindCode {
+		return fmt.Errorf("node %s is not a code node", nodeID)
+	}
+
+	content.Data = data // 当前函数原文
+	s.contents[nodeID] = content
 	return nil
 }
 
@@ -221,6 +250,14 @@ func (s *Store) ListStoryWordCounts(ctx context.Context, gameID string) (map[str
 	return result, nil
 }
 
+// DeleteCodeContent 删除指定函数节点正文。
+func (s *Store) DeleteCodeContent(_ context.Context, nodeID string) error {
+	if content, ok := s.contents[nodeID]; ok && content.Kind == storage.TreeKindCode {
+		delete(s.contents, nodeID) // 当前阶段只删正文，不改树结构
+	}
+	return nil
+}
+
 // DeleteStoryContent 删除指定剧情节点正文。
 func (s *Store) DeleteStoryContent(_ context.Context, nodeID string) error {
 	if content, ok := s.contents[nodeID]; ok && content.Kind == storage.TreeKindStory {
@@ -244,6 +281,19 @@ func (s *Store) GetGameDocument(ctx context.Context, gameID string, documentKind
 	return "", nil
 }
 
+// SaveGameDocument 保存指定作品下的作品级文档字符串。
+func (s *Store) SaveGameDocument(ctx context.Context, gameID string, documentKind string, data string) error {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return err
+	}
+	if s.documents[gameID] == nil {
+		s.documents[gameID] = map[string]string{} // 首次写入时初始化作品文档集合
+	}
+
+	s.documents[gameID][documentKind] = data // 覆盖保存整份作品级文档
+	return nil
+}
+
 // ListFavorItems 返回指定作品下的常用组件列表。
 func (s *Store) ListFavorItems(ctx context.Context, gameID string) ([]string, error) {
 	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
@@ -261,6 +311,59 @@ func (s *Store) ListFavorItems(ctx context.Context, gameID string) ([]string, er
 	}
 
 	return []string{}, nil
+}
+
+// AddFavorItem 追加一条常用组件，已存在时保持幂等。
+func (s *Store) AddFavorItem(ctx context.Context, gameID string, name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return fmt.Errorf("missing favor name")
+	}
+
+	items, err := s.ListFavorItems(ctx, gameID)
+	if err != nil {
+		return err
+	}
+	for _, item := range items {
+		if item == name {
+			return nil // 已存在时直接返回，避免重复写入
+		}
+	}
+
+	items = append(items, name)         // 追加新的常用组件名
+	payload, err := json.Marshal(items) // 回写为前端当前消费的 JSON 数组
+	if err != nil {
+		return err
+	}
+
+	return s.SaveGameDocument(ctx, gameID, storage.DocumentKindFavor, string(payload))
+}
+
+// DeleteFavorItem 删除一条常用组件，缺失时保持幂等。
+func (s *Store) DeleteFavorItem(ctx context.Context, gameID string, name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return fmt.Errorf("missing favor name")
+	}
+
+	items, err := s.ListFavorItems(ctx, gameID)
+	if err != nil {
+		return err
+	}
+
+	filtered := make([]string, 0, len(items)) // 删除后的常用组件数组
+	for _, item := range items {
+		if item != name {
+			filtered = append(filtered, item)
+		}
+	}
+
+	payload, err := json.Marshal(filtered) // 回写为前端当前消费的 JSON 数组
+	if err != nil {
+		return err
+	}
+
+	return s.SaveGameDocument(ctx, gameID, storage.DocumentKindFavor, string(payload))
 }
 
 // ListResourceGroups 返回指定类型的资源分组列表。

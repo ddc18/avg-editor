@@ -23,9 +23,30 @@ type storyCreateRequest struct {
 	GameID string `json:"gameId"` // 前端 POST body 中的作品 ID
 }
 
+type codeCreateRequest struct {
+	GameID string `json:"gameId"` // 前端 POST body 中的作品 ID
+	Name   string `json:"name"`   // 前端新建时携带的函数名，当前阶段由树保存负责落库
+}
+
 type treeEditRequest struct {
 	GameID string `json:"gameId"` // 前端 POST body 中的作品 ID
 	Data   string `json:"data"`   // 前端提交的整棵树 JSON
+}
+
+type gameDocumentEditRequest struct {
+	GameID string `json:"gameId"` // 前端 POST body 中的作品 ID
+	Data   string `json:"data"`   // 前端提交的作品级文档 JSON 字符串
+}
+
+type favorAddRequest struct {
+	GameID string `json:"gameId"` // 前端 POST body 中的作品 ID
+	Name   string `json:"name"`   // 前端提交的常用组件名
+}
+
+type codeEditRequest struct {
+	ID    string `json:"id"`    // 当前函数节点 ID
+	Data  string `json:"data"`  // 当前函数脚本原文
+	Total int    `json:"total"` // 前端会复用统一保存结构，这里仅兼容接收
 }
 
 type storyEditRequest struct {
@@ -191,6 +212,11 @@ func (s *Server) handleSettingQuery(w http.ResponseWriter, r *http.Request) {
 	s.handleGameDocumentQuery(w, r, storage.DocumentKindSetting)
 }
 
+// handleSettingEdit 保存作品设置 JSON 文本。
+func (s *Server) handleSettingEdit(w http.ResponseWriter, r *http.Request) {
+	s.handleGameDocumentEdit(w, r, storage.DocumentKindSetting)
+}
+
 // handleFavorQueryList 返回常用组件列表数组。
 func (s *Server) handleFavorQueryList(w http.ResponseWriter, r *http.Request) {
 	gameID := strings.TrimSpace(r.URL.Query().Get("gameId")) // 前端通过 query 传 gameId
@@ -207,6 +233,52 @@ func (s *Server) handleFavorQueryList(w http.ResponseWriter, r *http.Request) {
 	writeSuccess(w, data)
 }
 
+// handleFavorAdd 追加一条常用组件。
+func (s *Server) handleFavorAdd(w http.ResponseWriter, r *http.Request) {
+	var req favorAddRequest // 请求体中的最小字段集合
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid json body", http.StatusBadRequest)
+		return
+	}
+
+	req.GameID = strings.TrimSpace(req.GameID)
+	req.Name = strings.TrimSpace(req.Name)
+	if req.GameID == "" {
+		http.Error(w, "missing gameId", http.StatusBadRequest)
+		return
+	}
+	if req.Name == "" {
+		http.Error(w, "missing name", http.StatusBadRequest)
+		return
+	}
+
+	if err := s.store.AddFavorItem(r.Context(), req.GameID, req.Name); mapStoreError(w, err, s.logger) {
+		return
+	}
+
+	writeSuccess(w, true)
+}
+
+// handleFavorDelete 删除一条常用组件。
+func (s *Server) handleFavorDelete(w http.ResponseWriter, r *http.Request) {
+	gameID := strings.TrimSpace(r.URL.Query().Get("gameId")) // 前端通过 query 传 gameId
+	name := strings.TrimSpace(r.URL.Query().Get("name"))     // 前端通过 query 传组件名
+	if gameID == "" {
+		http.Error(w, "missing gameId", http.StatusBadRequest)
+		return
+	}
+	if name == "" {
+		http.Error(w, "missing name", http.StatusBadRequest)
+		return
+	}
+
+	if err := s.store.DeleteFavorItem(r.Context(), gameID, name); mapStoreError(w, err, s.logger) {
+		return
+	}
+
+	writeSuccess(w, true)
+}
+
 // handleCheatQuery 返回防作弊条件 JSON 文本。
 func (s *Server) handleCheatQuery(w http.ResponseWriter, r *http.Request) {
 	s.handleGameDocumentQuery(w, r, storage.DocumentKindCheat)
@@ -215,6 +287,11 @@ func (s *Server) handleCheatQuery(w http.ResponseWriter, r *http.Request) {
 // handleI18nQuery 返回多语言文档 JSON 文本。
 func (s *Server) handleI18nQuery(w http.ResponseWriter, r *http.Request) {
 	s.handleGameDocumentQuery(w, r, storage.DocumentKindI18n)
+}
+
+// handleI18nEdit 保存多语言文档 JSON 文本。
+func (s *Server) handleI18nEdit(w http.ResponseWriter, r *http.Request) {
+	s.handleGameDocumentEdit(w, r, storage.DocumentKindI18n)
 }
 
 // handleResourceQuery 返回素材窗口消费的分组 JSON 字符串。
@@ -299,6 +376,29 @@ func (s *Server) handleCommodityQueryList(w http.ResponseWriter, r *http.Request
 	writeSuccess(w, string(payload))
 }
 
+// handleCodeCreate 创建新的函数节点并返回新 ID。
+func (s *Server) handleCodeCreate(w http.ResponseWriter, r *http.Request) {
+	var req codeCreateRequest // 请求体中的最小字段集合
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid json body", http.StatusBadRequest)
+		return
+	}
+
+	req.GameID = strings.TrimSpace(req.GameID)
+	req.Name = strings.TrimSpace(req.Name)
+	if req.GameID == "" {
+		http.Error(w, "missing gameId", http.StatusBadRequest)
+		return
+	}
+
+	nodeID, err := s.store.CreateCodeNode(r.Context(), req.GameID)
+	if mapStoreError(w, err, s.logger) {
+		return
+	}
+
+	writeSuccess(w, nodeID)
+}
+
 // handleStoryCreate 创建新的剧情节点并返回新 ID。
 func (s *Server) handleStoryCreate(w http.ResponseWriter, r *http.Request) {
 	var req storyCreateRequest // 请求体中的最小字段集合
@@ -321,6 +421,27 @@ func (s *Server) handleStoryCreate(w http.ResponseWriter, r *http.Request) {
 	writeSuccess(w, nodeID)
 }
 
+// handleCodeEditList 保存整棵函数树 JSON。
+func (s *Server) handleCodeEditList(w http.ResponseWriter, r *http.Request) {
+	var req treeEditRequest // 请求体中的最小字段集合
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid json body", http.StatusBadRequest)
+		return
+	}
+
+	req.GameID = strings.TrimSpace(req.GameID)
+	if req.GameID == "" {
+		http.Error(w, "missing gameId", http.StatusBadRequest)
+		return
+	}
+
+	if err := s.store.SaveTreeDocument(r.Context(), req.GameID, storage.TreeKindCode, req.Data); mapStoreError(w, err, s.logger) {
+		return
+	}
+
+	writeSuccess(w, true)
+}
+
 // handleStoryEditList 保存整棵剧情树 JSON。
 func (s *Server) handleStoryEditList(w http.ResponseWriter, r *http.Request) {
 	var req treeEditRequest // 请求体中的最小字段集合
@@ -336,6 +457,29 @@ func (s *Server) handleStoryEditList(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := s.store.SaveTreeDocument(r.Context(), req.GameID, storage.TreeKindStory, req.Data); mapStoreError(w, err, s.logger) {
+		return
+	}
+
+	writeSuccess(w, true)
+}
+
+// handleCodeEdit 保存单个函数正文。
+func (s *Server) handleCodeEdit(w http.ResponseWriter, r *http.Request) {
+	var req codeEditRequest // 请求体中的最小字段集合
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid json body", http.StatusBadRequest)
+		return
+	}
+
+	req.ID = strings.TrimSpace(req.ID)
+	if req.ID == "" {
+		http.Error(w, "missing id", http.StatusBadRequest)
+		return
+	}
+
+	if err := s.store.SaveCodeContent(r.Context(), req.ID, req.Data); err != nil {
+		s.logger.Printf("save code content failed: %v", err)
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 		return
 	}
 
@@ -384,6 +528,23 @@ func (s *Server) handleStoryWords(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeSuccess(w, data)
+}
+
+// handleCodeDelete 删除单个函数节点正文。
+func (s *Server) handleCodeDelete(w http.ResponseWriter, r *http.Request) {
+	nodeID := strings.TrimSpace(r.URL.Query().Get("id")) // 删除接口只透传节点 ID
+	if nodeID == "" {
+		http.Error(w, "missing id", http.StatusBadRequest)
+		return
+	}
+
+	if err := s.store.DeleteCodeContent(r.Context(), nodeID); err != nil {
+		s.logger.Printf("delete code content failed: %v", err)
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		return
+	}
+
+	writeSuccess(w, true)
 }
 
 // handleStoryDelete 删除单个剧情节点正文。
@@ -454,6 +615,27 @@ func (s *Server) handleGameDocumentQuery(w http.ResponseWriter, r *http.Request,
 	}
 
 	writeSuccess(w, data)
+}
+
+// handleGameDocumentEdit 统一保存作品级文档字符串。
+func (s *Server) handleGameDocumentEdit(w http.ResponseWriter, r *http.Request, documentKind string) {
+	var req gameDocumentEditRequest // 请求体中的最小字段集合
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid json body", http.StatusBadRequest)
+		return
+	}
+
+	req.GameID = strings.TrimSpace(req.GameID)
+	if req.GameID == "" {
+		http.Error(w, "missing gameId", http.StatusBadRequest)
+		return
+	}
+
+	if err := s.store.SaveGameDocument(r.Context(), req.GameID, documentKind, req.Data); mapStoreError(w, err, s.logger) {
+		return
+	}
+
+	writeSuccess(w, true)
 }
 
 // parseIDs 将逗号分隔的 ids 参数转换为切片。

@@ -73,7 +73,7 @@ type Commodity struct {
 	Effect       string `json:"effect"`       // 字符串化 effect，前端会再次 JSON.parse
 }
 
-// BootstrapStore 只包含当前首批接口所需的最小读能力。
+// BootstrapStore 只包含当前已接通接口所需的最小读写能力。
 type BootstrapStore interface {
 	GetGameInfo(ctx context.Context, gameID string) (GameInfo, error)
 	GetTeamLogin(ctx context.Context, gameID string, userID string) (TeamLogin, error)
@@ -81,13 +81,19 @@ type BootstrapStore interface {
 	GetTreeDocument(ctx context.Context, gameID string, treeKind string) (string, error)
 	GetNodeContent(ctx context.Context, nodeID string, contentKind string) (string, bool, error)
 	ListUINodeContents(ctx context.Context, gameID string, ids []string) (map[string]string, error)
+	CreateCodeNode(ctx context.Context, gameID string) (string, error)
 	CreateStoryNode(ctx context.Context, gameID string) (string, error)
 	SaveTreeDocument(ctx context.Context, gameID string, treeKind string, data string) error
+	SaveCodeContent(ctx context.Context, nodeID string, data string) error
 	SaveStoryContent(ctx context.Context, nodeID string, data string, wordCount int) error
 	ListStoryWordCounts(ctx context.Context, gameID string) (map[string]int, error)
+	DeleteCodeContent(ctx context.Context, nodeID string) error
 	DeleteStoryContent(ctx context.Context, nodeID string) error
 	GetGameDocument(ctx context.Context, gameID string, documentKind string) (string, error)
+	SaveGameDocument(ctx context.Context, gameID string, documentKind string, data string) error
 	ListFavorItems(ctx context.Context, gameID string) ([]string, error)
+	AddFavorItem(ctx context.Context, gameID string, name string) error
+	DeleteFavorItem(ctx context.Context, gameID string, name string) error
 	ListResourceGroups(ctx context.Context, gameID string, resourceType int) ([]ResourceGroup, error)
 	ListResourcesByIDs(ctx context.Context, gameID string, ids []string) ([]ResourceInfo, error)
 	ListCommodities(ctx context.Context, gameID string, productType int) ([]Commodity, error)

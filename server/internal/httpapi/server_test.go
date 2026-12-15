@@ -384,6 +384,37 @@ func TestSettingQueryReturnsJSONString(t *testing.T) {
 	}
 }
 
+// TestSettingEditPersistsDocument 验证设置保存后，查询能读到新文档。
+func TestSettingEditPersistsDocument(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	editBody := bytes.NewBufferString(`{"gameId":"1001","data":"{\"data\":{\"option\":{\"show_name\":false}}}"}`)
+	editReq := httptest.NewRequest(http.MethodPost, "/setting/edit", editBody)
+	editReq.Header.Set("Content-Type", "application/json")
+	editRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(editRecorder, editReq)
+
+	if editRecorder.Code != http.StatusOK {
+		t.Fatalf("unexpected edit status code: got %d want %d", editRecorder.Code, http.StatusOK)
+	}
+
+	queryReq := httptest.NewRequest(http.MethodGet, "/setting/query?gameId=1001", nil)
+	queryRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(queryRecorder, queryReq)
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, queryRecorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var dataString string // 保存后的设置文档
+	mustDecodeJSON(t, envelope.Data, &dataString)
+	if dataString != `{"data":{"option":{"show_name":false}}}` {
+		t.Fatalf("unexpected setting payload after edit: %s", dataString)
+	}
+}
+
 // TestFavorQueryListReturnsArray 验证常用组件列表直接返回数组。
 func TestFavorQueryListReturnsArray(t *testing.T) {
 	server := newTestServer() // 使用固定样本构造测试服务
@@ -407,6 +438,66 @@ func TestFavorQueryListReturnsArray(t *testing.T) {
 	mustDecodeJSON(t, envelope.Data, &data)
 	if len(data) != 2 || data[0] != "InsertPlot$as_display" {
 		t.Fatalf("unexpected favor payload: %#v", data)
+	}
+}
+
+// TestFavorAddPersistsArray 验证新增常用组件后，查询能读到新项。
+func TestFavorAddPersistsArray(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	addBody := bytes.NewBufferString(`{"gameId":"1001","name":"InsertPlot$as_choice"}`)
+	addReq := httptest.NewRequest(http.MethodPost, "/favor/add", addBody)
+	addReq.Header.Set("Content-Type", "application/json")
+	addRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(addRecorder, addReq)
+
+	if addRecorder.Code != http.StatusOK {
+		t.Fatalf("unexpected add status code: got %d want %d", addRecorder.Code, http.StatusOK)
+	}
+
+	queryReq := httptest.NewRequest(http.MethodGet, "/favor/queryList?gameId=1001", nil)
+	queryRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(queryRecorder, queryReq)
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, queryRecorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var data []string // 常用组件数组
+	mustDecodeJSON(t, envelope.Data, &data)
+	if len(data) != 3 || data[2] != "InsertPlot$as_choice" {
+		t.Fatalf("unexpected favor payload after add: %#v", data)
+	}
+}
+
+// TestFavorDeleteRemovesArrayItem 验证删除常用组件后，查询结果不再包含目标项。
+func TestFavorDeleteRemovesArrayItem(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	deleteReq := httptest.NewRequest(http.MethodDelete, "/favor/del?gameId=1001&name=InsertPlot$as_display", nil)
+	deleteRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(deleteRecorder, deleteReq)
+
+	if deleteRecorder.Code != http.StatusOK {
+		t.Fatalf("unexpected delete status code: got %d want %d", deleteRecorder.Code, http.StatusOK)
+	}
+
+	queryReq := httptest.NewRequest(http.MethodGet, "/favor/queryList?gameId=1001", nil)
+	queryRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(queryRecorder, queryReq)
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, queryRecorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var data []string // 删除后的常用组件数组
+	mustDecodeJSON(t, envelope.Data, &data)
+	if len(data) != 1 || data[0] != "InsertPlot$as_jump" {
+		t.Fatalf("unexpected favor payload after delete: %#v", data)
 	}
 }
 
@@ -465,6 +556,37 @@ func TestI18nQueryReturnsJSONString(t *testing.T) {
 	mustDecodeJSON(t, []byte(dataString), &raw)
 	if len(raw) != 1 || raw[0]["id"] != "text1" {
 		t.Fatalf("unexpected i18n payload: %s", dataString)
+	}
+}
+
+// TestI18nEditPersistsDocument 验证多语言保存后，查询能读到新文档。
+func TestI18nEditPersistsDocument(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	editBody := bytes.NewBufferString(`{"gameId":"1001","data":"[{\"id\":\"text2\",\"zh-CN\":\"新的文案\",\"en-US\":\"New Copy\"}]"}`)
+	editReq := httptest.NewRequest(http.MethodPost, "/i18n/edit", editBody)
+	editReq.Header.Set("Content-Type", "application/json")
+	editRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(editRecorder, editReq)
+
+	if editRecorder.Code != http.StatusOK {
+		t.Fatalf("unexpected edit status code: got %d want %d", editRecorder.Code, http.StatusOK)
+	}
+
+	queryReq := httptest.NewRequest(http.MethodGet, "/i18n/query?gameId=1001", nil)
+	queryRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(queryRecorder, queryReq)
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, queryRecorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var dataString string // 保存后的多语言文档
+	mustDecodeJSON(t, envelope.Data, &dataString)
+	if dataString != `[{"id":"text2","zh-CN":"新的文案","en-US":"New Copy"}]` {
+		t.Fatalf("unexpected i18n payload after edit: %s", dataString)
 	}
 }
 
@@ -580,6 +702,129 @@ func TestStoryCreateReturnsNewID(t *testing.T) {
 	mustDecodeJSON(t, envelope.Data, &nodeID)
 	if nodeID != "2001" {
 		t.Fatalf("unexpected node id: got %q want %q", nodeID, "2001")
+	}
+}
+
+// TestCodeCreateReturnsNewID 验证函数创建返回新的节点 ID。
+func TestCodeCreateReturnsNewID(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	body := bytes.NewBufferString(`{"gameId":"1001","name":"function2"}`)
+	req := httptest.NewRequest(http.MethodPost, "/code/create", body)
+	req.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+
+	server.Handler().ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("unexpected status code: got %d want %d", recorder.Code, http.StatusOK)
+	}
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, recorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var nodeID string // 新创建的函数节点 ID
+	mustDecodeJSON(t, envelope.Data, &nodeID)
+	if nodeID != "2001" {
+		t.Fatalf("unexpected node id: got %q want %q", nodeID, "2001")
+	}
+}
+
+// TestCodeEditPersistsContent 验证函数正文保存后，查询能读到新值。
+func TestCodeEditPersistsContent(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	editBody := bytes.NewBufferString(`{"id":"code-1001","data":"// updated code\nreturn false","total":0}`)
+	editReq := httptest.NewRequest(http.MethodPost, "/code/edit", editBody)
+	editReq.Header.Set("Content-Type", "application/json")
+	editRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(editRecorder, editReq)
+
+	if editRecorder.Code != http.StatusOK {
+		t.Fatalf("unexpected edit status code: got %d want %d", editRecorder.Code, http.StatusOK)
+	}
+
+	queryReq := httptest.NewRequest(http.MethodGet, "/code/query?id=code-1001", nil)
+	queryRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(queryRecorder, queryReq)
+
+	if queryRecorder.Code != http.StatusOK {
+		t.Fatalf("unexpected query status code: got %d want %d", queryRecorder.Code, http.StatusOK)
+	}
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, queryRecorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var codeText string // 保存后的函数正文
+	mustDecodeJSON(t, envelope.Data, &codeText)
+	if codeText != "// updated code\nreturn false" {
+		t.Fatalf("unexpected code content: got %q want %q", codeText, "// updated code\nreturn false")
+	}
+}
+
+// TestCodeEditListPersistsTree 验证函数树保存后，查询能读到新树结构。
+func TestCodeEditListPersistsTree(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	body := bytes.NewBufferString(`{"gameId":"1001","data":"[{\"key\":\"0-0\",\"title\":\"函数\",\"children\":[{\"key\":\"code-1002\",\"title\":\"function2\"}]}]"}`)
+	req := httptest.NewRequest(http.MethodPost, "/code/editList", body)
+	req.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("unexpected status code: got %d want %d", recorder.Code, http.StatusOK)
+	}
+
+	queryReq := httptest.NewRequest(http.MethodGet, "/code/queryList?gameId=1001", nil)
+	queryRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(queryRecorder, queryReq)
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, queryRecorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var dataString string // 被二次包装的 JSON 文本
+	mustDecodeJSON(t, envelope.Data, &dataString)
+	if !bytes.Contains([]byte(dataString), []byte(`"code-1002"`)) {
+		t.Fatalf("expected updated code tree, got %s", dataString)
+	}
+}
+
+// TestCodeDeleteRemovesContent 验证删除函数正文后，查询返回空串。
+func TestCodeDeleteRemovesContent(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	deleteReq := httptest.NewRequest(http.MethodDelete, "/code/del?id=code-1001", nil)
+	deleteRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(deleteRecorder, deleteReq)
+
+	if deleteRecorder.Code != http.StatusOK {
+		t.Fatalf("unexpected delete status code: got %d want %d", deleteRecorder.Code, http.StatusOK)
+	}
+
+	queryReq := httptest.NewRequest(http.MethodGet, "/code/query?id=code-1001", nil)
+	queryRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(queryRecorder, queryReq)
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, queryRecorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var codeText string // 删除后的函数正文
+	mustDecodeJSON(t, envelope.Data, &codeText)
+	if codeText != "" {
+		t.Fatalf("expected empty code content after delete, got %q", codeText)
 	}
 }
 
