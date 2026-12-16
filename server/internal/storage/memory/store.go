@@ -540,6 +540,64 @@ func (s *Store) ListResourcesByIDs(ctx context.Context, gameID string, ids []str
 	return result, nil
 }
 
+// SaveUploadedResource 记录一条已完成直传的素材元数据。
+func (s *Store) SaveUploadedResource(ctx context.Context, resource storage.UploadedResource) error {
+	if _, err := s.GetGameInfo(ctx, resource.GameID); err != nil {
+		return err
+	}
+	if s.lookup == nil {
+		s.lookup = map[string]SeedResourceInfo{} // 兜底初始化资源索引，兼容测试按需写入。
+	}
+
+	groupLabel := strings.TrimSpace(resource.CatalogName) // 当前阶段默认归入 default 目录
+	if groupLabel == "" {
+		groupLabel = "default"
+	}
+
+	info := SeedResourceInfo{
+		ID:      resource.ResourceID, // 资源唯一 ID
+		Name:    resource.Name,       // 原始文件名
+		URL:     resource.URL,        // 直传完成后的访问地址
+		Size:    resource.Size,       // 文件大小
+		Time:    resource.UploadedAt, // 上传完成时间
+		Width:   resource.Width,      // 图片宽度
+		Height:  resource.Height,     // 图片高度
+		SpineID: resource.SpineID,    // Spine 组 ID
+	}
+	s.lookup[resource.ResourceID] = info
+	if resource.SpineID != "" {
+		s.lookup[resource.SpineID] = info // 兼容按 spineId 查询资源详情。
+	}
+
+	groupIndex := -1 // 命中的分组下标
+	for index, group := range s.resources[resource.GameID] {
+		if group.Type == resource.ResourceType && group.Label == groupLabel {
+			groupIndex = index
+			break
+		}
+	}
+	if groupIndex == -1 {
+		s.resources[resource.GameID] = append(s.resources[resource.GameID], SeedResourceGroup{
+			Type:     resource.ResourceType, // 上传时透传的素材类型
+			Label:    groupLabel,            // 当前阶段默认使用 default 目录
+			Children: []SeedResourceInfo{},
+		})
+		groupIndex = len(s.resources[resource.GameID]) - 1
+	}
+
+	children := s.resources[resource.GameID][groupIndex].Children // 当前目录下的素材列表
+	for index, item := range children {
+		if item.ID == resource.ResourceID {
+			children[index] = info
+			s.resources[resource.GameID][groupIndex].Children = children
+			return nil
+		}
+	}
+
+	s.resources[resource.GameID][groupIndex].Children = append(children, info)
+	return nil
+}
+
 // ListCommodities 返回指定作品下的商品列表。
 func (s *Store) ListCommodities(ctx context.Context, gameID string, productType int) ([]storage.Commodity, error) {
 	if _, err := s.GetGameInfo(ctx, gameID); err != nil {

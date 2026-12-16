@@ -43,3 +43,4 @@ autoDeploy.js
 game-platfrom-test.pem
 server/.env
 server/.env.local
+server/.local/

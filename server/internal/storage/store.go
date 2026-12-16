@@ -61,6 +61,21 @@ type ResourceInfo struct {
 	SpineID string `json:"spineId,omitempty"` // Spine 组 ID
 }
 
+// UploadedResource 表示直传完成后需要落库的一条素材元数据。
+type UploadedResource struct {
+	GameID       string // 所属作品 ID
+	ResourceID   string // 上传成功后的资源 ID
+	ResourceType int    // 前端素材类型，普通上传来自 params.type
+	CatalogName  string // 当前阶段默认先落到 default 目录
+	Name         string // 原始文件名
+	URL          string // 浏览器后续读取该资源的绝对地址
+	Size         int64  // 文件大小
+	UploadedAt   int64  // 上传完成时间戳
+	Width        int    // 图片宽度，非图片时为 0
+	Height       int    // 图片高度，非图片时为 0
+	SpineID      string // Spine 子文件场景透传的组 ID
+}
+
 // Commodity 表示商品配置弹窗消费的一条商品记录。
 type Commodity struct {
 	ID           string `json:"id"`           // 商品 ID
@@ -102,5 +117,6 @@ type BootstrapStore interface {
 	DeleteFavorItem(ctx context.Context, gameID string, name string) error
 	ListResourceGroups(ctx context.Context, gameID string, resourceType int) ([]ResourceGroup, error)
 	ListResourcesByIDs(ctx context.Context, gameID string, ids []string) ([]ResourceInfo, error)
+	SaveUploadedResource(ctx context.Context, resource UploadedResource) error
 	ListCommodities(ctx context.Context, gameID string, productType int) ([]Commodity, error)
 }

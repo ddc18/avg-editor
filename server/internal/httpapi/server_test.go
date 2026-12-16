@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"io"
 	"log"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 
 	"avg-editor-html/server/internal/storage"
@@ -928,6 +930,98 @@ func TestResourceGetImageInfoReturnsJSONString(t *testing.T) {
 	mustDecodeJSON(t, []byte(dataString), &raw)
 	if len(raw) != 2 {
 		t.Fatalf("unexpected resource info length: got %d want %d", len(raw), 2)
+	}
+}
+
+// TestFileUpload2AndDirectPutPersistResource 验证 upload2 -> PUT -> 读回资源详情与文件内容的最小闭环。
+func TestFileUpload2AndDirectPutPersistResource(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	body := &bytes.Buffer{}             // multipart 表单缓冲区
+	writer := multipart.NewWriter(body) // 只写入 upload2 所需的文本字段
+	if err := writer.WriteField("file", "cover-demo.png"); err != nil {
+		t.Fatalf("write multipart file field failed: %v", err)
+	}
+	if err := writer.WriteField("gameId", "1001"); err != nil {
+		t.Fatalf("write multipart gameId field failed: %v", err)
+	}
+	if err := writer.WriteField("params", `{"size":14,"width":1280,"height":720,"type":1}`); err != nil {
+		t.Fatalf("write multipart params field failed: %v", err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatalf("close multipart writer failed: %v", err)
+	}
+
+	grantReq := httptest.NewRequest(http.MethodPost, "/file/upload2", body)
+	grantReq.Header.Set("Content-Type", writer.FormDataContentType())
+	grantReq.Host = "127.0.0.1:8080"
+	grantRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(grantRecorder, grantReq)
+
+	if grantRecorder.Code != http.StatusOK {
+		t.Fatalf("unexpected upload2 status code: got %d want %d", grantRecorder.Code, http.StatusOK)
+	}
+
+	var envelope responseEnvelope // upload2 返回的统一响应外壳
+	mustDecodeJSON(t, grantRecorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected upload2 success response, got message=%d", envelope.Message)
+	}
+
+	var grant fileUploadGrant // upload2 返回的资源授权信息
+	mustDecodeJSON(t, envelope.Data, &grant)
+	if grant.ID == "" || grant.PresignedURL == "" || grant.URL == "" {
+		t.Fatalf("unexpected upload grant: %#v", grant)
+	}
+
+	putURL, err := url.Parse(grant.PresignedURL) // 从绝对地址中取出当前服务需要处理的 path
+	if err != nil {
+		t.Fatalf("parse presigned url failed: %v", err)
+	}
+	putReq := httptest.NewRequest(http.MethodPut, putURL.RequestURI(), bytes.NewReader([]byte("fake-image-000")))
+	putReq.Host = "127.0.0.1:8080"
+	putReq.Header.Set("Content-Type", "image/png")
+	putRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(putRecorder, putReq)
+
+	if putRecorder.Code != http.StatusOK {
+		t.Fatalf("unexpected put status code: got %d want %d", putRecorder.Code, http.StatusOK)
+	}
+
+	queryReq := httptest.NewRequest(http.MethodGet, "/resource/getImageInfo?gameId=1001&ids="+grant.ID, nil)
+	queryRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(queryRecorder, queryReq)
+
+	mustDecodeJSON(t, queryRecorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected image info success response, got message=%d", envelope.Message)
+	}
+
+	var dataString string // 资源详情接口返回的 JSON 文本
+	mustDecodeJSON(t, envelope.Data, &dataString)
+	var raw []map[string]any // 资源详情数组
+	mustDecodeJSON(t, []byte(dataString), &raw)
+	if len(raw) != 1 {
+		t.Fatalf("unexpected uploaded resource count: got %d want %d", len(raw), 1)
+	}
+	if raw[0]["name"] != "cover-demo.png" {
+		t.Fatalf("unexpected uploaded resource name: %#v", raw[0])
+	}
+
+	contentURL, err := url.Parse(grant.URL) // 再按资源读取地址回读文件字节
+	if err != nil {
+		t.Fatalf("parse resource url failed: %v", err)
+	}
+	contentReq := httptest.NewRequest(http.MethodGet, contentURL.RequestURI(), nil)
+	contentReq.Host = "127.0.0.1:8080"
+	contentRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(contentRecorder, contentReq)
+
+	if contentRecorder.Code != http.StatusOK {
+		t.Fatalf("unexpected file content status code: got %d want %d", contentRecorder.Code, http.StatusOK)
+	}
+	if string(contentRecorder.Body.Bytes()) != "fake-image-000" {
+		t.Fatalf("unexpected file content: got %q want %q", contentRecorder.Body.String(), "fake-image-000")
 	}
 }
 

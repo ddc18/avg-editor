@@ -4,12 +4,12 @@
 
 ## 当前状态
 
-- 当前目标：在已完成 M1 本地联调的基础上，继续补齐 M2 的核心写接口。
-- 当前阶段：已完成步骤 13、14、15、16、17；函数写链路、UI 写链路、设置/多语言/常用组件写链路以及剧情查找替换与剧本导入导出接口已经接通，M2 的首批写接口已全部闭环。已补一份接口层端到端验收脚本（`server/cmd/acceptance`），覆盖步骤 12/14/15/16/17，对本地服务实测 35 项全部通过。
+- 当前目标：在已完成 M2 核心写接口的基础上，继续推进 M3 的素材上传链路。
+- 当前阶段：已完成步骤 13、14、15、16、17、18；函数写链路、UI 写链路、设置/多语言/常用组件写链路、剧情查找替换，以及普通文件的签名、直传与读取最小链路已经接通。已补一份接口层端到端验收脚本（`server/cmd/acceptance`），覆盖步骤 12/14/15/16/17，对本地服务实测 35 项全部通过。
 - 下一步：
-  - 进入步骤 18（M3），补齐普通文件的签名、直传与读取。
-  - 仓库当前无浏览器 e2e 基础设施；页面侧的保存、还原、入口切换、导入/导出真实点击验收仍未执行，属已知缺口。如后续引入 e2e 框架，可在现有接口层验收脚本基础上补页面级用例。
-  - 若要继续补强已完成链路，可补一段包含真实对白文本的剧情，再复核 `story/words` 的字数口径。
+  - 进入步骤 19、20，补齐素材目录、多语言建组、改名、移动与删除；当前页面上传弹窗在 `upload2` 成功后还会调用 `resource/move`，因此真实页面上传尚未完全闭环。
+  - 再继续步骤 21，完成 Spine 组装与回读。
+  - 页面侧的保存、还原、入口切换、导入/导出虽已有 Playwright 冒烟基座，但 M2 写链路的真实点击验收仍可继续补强。
 
 ## 已完成步骤
 
@@ -555,6 +555,52 @@
   - 全局 `npm i -g @playwright/mcp` 在本机会被沙箱拦截（写 `~/.npm-global` 受限），故采用 `npx` 方式。
   - 修改 `mcp.json` 后需在 Trae 里重载 MCP 服务（或重启 Trae）才会生效。
 - 当前判断：Playwright MCP 与 Playwright 测试套件是两类工具——前者用于探索式/AI 驱动的验收，后者用于可重复的回归基线，二者共存。
+
+### 2026-12-16 18. 完成步骤 18 的普通文件签名、直传与读取
+
+- 对应实施步骤：18
+- 实现策略：
+  - 当前未接外部对象存储，先用 **本地文件系统** 提供最小可联调闭环：
+    - `POST /file/upload2` 返回 `{ id, presignedUrl, url }`
+    - 浏览器随后对 `presignedUrl` 执行 `PUT`
+    - 服务端把文件落到 `server/.local/uploads/`
+    - 再通过 `GET /file/content/{resourceID}/{name}` 读取文件
+  - `upload2` 阶段只生成资源 ID 与一次性上传票据，不提前落库；真正收到 `PUT` 后才写入 `editor_resources`，避免生成“拿到 id 但文件其实没上传成功”的脏数据。
+- HTTP 层变更：
+  - 新增路由与 handler：
+    - `POST /file/upload2`
+    - `PUT /file/upload/{ticket}`
+    - `GET /file/content/{resourceID}/{name}`
+  - CORS 放行方法扩展为：
+    - `GET, POST, PUT, DELETE, OPTIONS`
+- 存储层变更：
+  - `server/internal/storage/store.go` 新增：
+    - `UploadedResource`
+    - `SaveUploadedResource`
+  - `server/internal/storage/memory/store.go` 与 `server/internal/storage/mysql/store.go` 均已接通：
+    - 上传成功后默认先写入 `default` 目录
+    - 资源详情可立即被 `resource/getImageInfo` 读取
+    - 兼容 `spineId` 的索引回填
+- 运行时约定：
+  - 本地上传文件目录：`server/.local/uploads/`
+  - `.gitignore` 已忽略 `server/.local/`
+- 测试补充：
+  - `server/internal/httpapi/server_test.go` 新增覆盖：
+    - `upload2 -> PUT -> resource/getImageInfo -> 文件 GET` 的最小闭环
+- 验证结果：
+  - `"/Users/mengdongpeng/.local/toolchains/go-1.27.5/bin/go" test ./...` 已通过
+  - 已在隔离端口 `127.0.0.1:18080` 对真实服务执行：
+    - `POST /file/upload2`
+    - `PUT presignedUrl`
+    - `GET /resource/getImageInfo`
+    - `GET /file/content/...`
+  - 实测结果：
+    - 返回新资源 ID 成功
+    - 资源详情能读回 `name/url/size`
+    - 文件正文 `hello-step18` 能正确读回
+- 当前判断：
+  - 步骤 18 的“签名 -> 直传 -> 读取”最小链路已闭环。
+  - 但页面上传弹窗在 `upload2` 成功后还会继续调用 `resource/move`，因此**素材上传页面级闭环仍依赖步骤 20**，这一点需要在后续验收时单独注意。
 
 ## 接手说明
 

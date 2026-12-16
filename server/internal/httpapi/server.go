@@ -5,18 +5,25 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"os"
+	"path/filepath"
+	"sync"
 
 	"avg-editor-html/server/internal/storage"
 )
 
 const (
-	messageNotOwner = 1006 // 前端已消费的“非作品所有者”业务码
+	messageNotOwner  = 1006             // 前端已消费的“非作品所有者”业务码
+	defaultUploadDir = ".local/uploads" // 本地联调时保存直传文件的默认目录
 )
 
 // Server 聚合首批接口所需的最小依赖。
 type Server struct {
-	store  storage.BootstrapStore // 数据读取入口
-	logger *log.Logger            // 诊断日志
+	store         storage.BootstrapStore  // 数据读取入口
+	logger        *log.Logger             // 诊断日志
+	uploadDir     string                  // 本地直传文件保存目录
+	uploadTickets map[string]uploadTicket // 一次性上传票据缓存
+	uploadMu      sync.Mutex              // 保护上传票据并发读写
 }
 
 // Envelope 对齐前端 axios 拦截器约定的统一响应外壳。
@@ -29,8 +36,31 @@ type Envelope struct {
 // New 创建一个最小 API Server。
 func New(store storage.BootstrapStore, logger *log.Logger) *Server {
 	return &Server{
-		store:  store,
-		logger: logger,
+		store:         store,
+		logger:        logger,
+		uploadDir:     resolveDefaultUploadDir(),
+		uploadTickets: make(map[string]uploadTicket),
+	}
+}
+
+// resolveDefaultUploadDir 将默认上传目录固定到 server 模块根目录下。
+func resolveDefaultUploadDir() string {
+	workingDir, err := os.Getwd()
+	if err != nil {
+		return filepath.Clean(defaultUploadDir) // 获取工作目录失败时回退到相对路径。
+	}
+
+	rootDir := workingDir // 从当前目录开始向上寻找 server 模块根目录
+	for {
+		if _, err := os.Stat(filepath.Join(rootDir, "go.mod")); err == nil {
+			return filepath.Join(rootDir, defaultUploadDir)
+		}
+
+		parentDir := filepath.Dir(rootDir) // 继续向上查找包含 go.mod 的目录
+		if parentDir == rootDir {
+			return filepath.Join(workingDir, defaultUploadDir)
+		}
+		rootDir = parentDir
 	}
 }
 
@@ -67,6 +97,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /i18n/edit", s.handleI18nEdit)
 	mux.HandleFunc("GET /resource/query", s.handleResourceQuery)
 	mux.HandleFunc("GET /resource/getImageInfo", s.handleResourceGetImageInfo)
+	mux.HandleFunc("POST /file/upload2", s.handleFileUpload2)
+	mux.HandleFunc("PUT /file/upload/{ticket}", s.handleFileUpload)
+	mux.HandleFunc("GET /file/content/{resourceID}/{name}", s.handleFileContent)
 	mux.HandleFunc("GET /commodity/queryList", s.handleCommodityQueryList)
 	mux.HandleFunc("POST /code/create", s.handleCodeCreate)
 	mux.HandleFunc("POST /code/editList", s.handleCodeEditList)
@@ -94,7 +127,7 @@ func (s *Server) withCORS(next http.Handler) http.Handler {
 		} else {
 			w.Header().Set("Access-Control-Allow-Origin", "*")
 		}
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, userid, token")
 
 		if r.Method == http.MethodOptions {

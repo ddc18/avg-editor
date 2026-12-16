@@ -780,6 +780,64 @@ WHERE game_external_id = ? AND (
 	return result, nil
 }
 
+// SaveUploadedResource 保存一条已完成直传的素材元数据。
+func (s *Store) SaveUploadedResource(ctx context.Context, resource storage.UploadedResource) error {
+	if _, err := s.GetGameInfo(ctx, resource.GameID); err != nil {
+		return err
+	}
+
+	catalogName := strings.TrimSpace(resource.CatalogName) // 当前阶段默认先进入 default 目录
+	if catalogName == "" {
+		catalogName = "default"
+	}
+
+	const query = `
+INSERT INTO editor_resources (
+	resource_id,
+	game_external_id,
+	resource_type,
+	catalog_name,
+	catalog_sort_order,
+	resource_sort_order,
+	name,
+	url,
+	size,
+	uploaded_at,
+	width,
+	height,
+	spine_id
+)
+VALUES (?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?)
+ON DUPLICATE KEY UPDATE
+	resource_type = VALUES(resource_type),
+	catalog_name = VALUES(catalog_name),
+	name = VALUES(name),
+	url = VALUES(url),
+	size = VALUES(size),
+	uploaded_at = VALUES(uploaded_at),
+	width = VALUES(width),
+	height = VALUES(height),
+	spine_id = VALUES(spine_id)
+`
+
+	_, err := s.db.ExecContext(
+		ctx,
+		query,
+		resource.ResourceID,
+		resource.GameID,
+		resource.ResourceType,
+		catalogName,
+		resource.Name,
+		resource.URL,
+		resource.Size,
+		resource.UploadedAt,
+		resource.Width,
+		resource.Height,
+		resource.SpineID,
+	)
+	return err
+}
+
 // ListCommodities 返回指定作品下的商品列表。
 func (s *Store) ListCommodities(ctx context.Context, gameID string, productType int) ([]storage.Commodity, error) {
 	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
