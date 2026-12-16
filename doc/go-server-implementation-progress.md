@@ -4,11 +4,11 @@
 
 ## 当前状态
 
-- 当前目标：在已完成 M2 核心写接口的基础上，继续推进 M3 的素材上传链路。
-- 当前阶段：已完成步骤 13、14、15、16、17、18；函数写链路、UI 写链路、设置/多语言/常用组件写链路、剧情查找替换，以及普通文件的签名、直传与读取最小链路已经接通。已补一份接口层端到端验收脚本（`server/cmd/acceptance`），覆盖步骤 12/14/15/16/17，对本地服务实测 35 项全部通过。
+- 当前目标：在已完成 M3 的普通素材管理链路基础上，继续推进 Spine 组装与更完整的页面验收。
+- 当前阶段：已完成步骤 13、14、15、16、17、18、19、20；函数写链路、UI 写链路、设置/多语言/常用组件写链路、剧情查找替换、普通文件签名直传，以及素材目录/多语言建组/改名/移动/删除链路已经接通。
 - 下一步：
-  - 进入步骤 19、20，补齐素材目录、多语言建组、改名、移动与删除；当前页面上传弹窗在 `upload2` 成功后还会调用 `resource/move`，因此真实页面上传尚未完全闭环。
-  - 再继续步骤 21，完成 Spine 组装与回读。
+  - 进入步骤 21，完成 Spine 组装与回读。
+  - 页面侧上传现在已不再卡在 `resource/move`，可继续补一轮真实点击验收，重点覆盖：新建目录、上传、移动、重命名、删除、多语言分组。
   - 页面侧的保存、还原、入口切换、导入/导出虽已有 Playwright 冒烟基座，但 M2 写链路的真实点击验收仍可继续补强。
 
 ## 已完成步骤
@@ -601,6 +601,85 @@
 - 当前判断：
   - 步骤 18 的“签名 -> 直传 -> 读取”最小链路已闭环。
   - 但页面上传弹窗在 `upload2` 成功后还会继续调用 `resource/move`，因此**素材上传页面级闭环仍依赖步骤 20**，这一点需要在后续验收时单独注意。
+
+### 2026-12-16 19. 完成步骤 19 的素材目录与多语言建组
+
+- 对应实施步骤：19
+- 数据结构变更：
+  - 新增迁移：
+    - `server/migrations/0006_step19_resource_catalogs.sql`
+  - 新增表：
+    - `editor_resource_catalogs`
+  - 设计目的：
+    - 不再只靠 `editor_resources.catalog_name` 反推目录，改为显式保存素材目录，支持**空目录**创建、重命名和删除。
+  - 迁移脚本会把已有 `editor_resources` 中的目录回填到新表，兼容旧样本直接升级。
+- 存储层变更：
+  - `server/internal/storage/store.go` 扩展：
+    - `CreateResourceCatalogs`
+    - `RenameResourceCatalog`
+    - `DeleteResourceCatalog`
+  - `server/internal/storage/memory/store.go` 与 `server/internal/storage/mysql/store.go` 均已接通：
+    - 普通目录新增
+    - 多语言目录一次传入 `ja-JP;ko-KR` 之类的分号串时拆分创建
+    - 空目录可被 `resource/query` 正常读回
+- HTTP 接口变更：
+  - 新增路由与 handler：
+    - `POST /resource/createCatalog`
+    - `POST /resource/renameCatalog`
+    - `POST /resource/delCatalog`
+- 契约实现要点：
+  - `createCatalog` 接收 `{ gameId, type, catalog }`
+  - 多语言目录创建兼容一个字符串内多个分组名，按 `;` 拆分
+  - `delCatalog` 当前按前端文案执行：**删除目录时一并删除目录中的素材**
+- 验证结果：
+  - `"/Users/mengdongpeng/.local/toolchains/go-1.27.5/bin/go" test ./...` 已通过
+  - 已在本地 MySQL 执行 `0006_step19_resource_catalogs.sql`
+  - 已对真实服务（隔离端口 `127.0.0.1:18081`）实测：
+    - `POST /resource/createCatalog` 成功
+    - `POST /resource/renameCatalog` 成功
+    - `POST /resource/delCatalog` 成功
+- 当前判断：
+  - 步骤 19 已闭环；素材目录不再依赖“先有文件才能看见目录”。
+
+### 2026-12-16 20. 完成步骤 20 的素材改名、移动与删除
+
+- 对应实施步骤：20
+- 存储层变更：
+  - `server/internal/storage/store.go` 扩展：
+    - `MoveResources`
+    - `DeleteResources`
+    - `RenameResource`
+  - `server/internal/storage/memory/store.go` 与 `server/internal/storage/mysql/store.go` 均已接通：
+    - 支持按 `resource_id` 或 `spine_id` 匹配资源
+    - 文件重命名仅更新展示名称，**URL 保持不变**，兼容旧引用
+    - `SaveUploadedResource` 会确保目标目录存在，避免新上传素材落库后目录缺失
+- HTTP 接口变更：
+  - 新增路由与 handler：
+    - `POST /resource/move`
+    - `POST /resource/delFile`
+    - `POST /resource/batchRemove`
+    - `POST /resource/renameFile`
+- 契约实现要点：
+  - `move` 接收 `{ gameId, type, imageIds, catalog }`
+  - `delFile` 接收 `{ gameId, type, imageId }`
+  - `batchRemove` 接收 `{ gameId, type, imageIds }`
+  - `renameFile` 接收 `{ gameId, type, id, toName }`
+  - `imageIds` 和 `id` 均兼容普通资源 ID 与 `spineId`
+- 测试补充：
+  - `server/internal/httpapi/server_test.go` 新增覆盖：
+    - 素材目录创建/重命名/删除
+    - 多语言目录批量创建
+    - 上传后移动到新目录
+    - 文件重命名
+    - 单个删除与批量删除
+- 验证结果：
+  - `"/Users/mengdongpeng/.local/toolchains/go-1.27.5/bin/go" test ./...` 已通过
+  - 已对真实服务（隔离端口 `127.0.0.1:18081`）实测：
+    - `upload2 -> PUT -> resource/move -> resource/renameFile -> resource/getImageInfo -> resource/delFile`
+    - 实测中 `resource/query` 能读到新目录和改名后的素材，删除后 `resource/getImageInfo` 返回空数组
+- 当前判断：
+  - 步骤 20 已闭环。
+  - 至此普通素材页面上传所依赖的后端写接口已基本齐备，后续可直接补页面级验收；Spine 相关写链路仍留在步骤 21。
 
 ## 接手说明
 

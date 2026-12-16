@@ -680,26 +680,51 @@ func (s *Store) ListResourceGroups(ctx context.Context, gameID string, resourceT
 		return nil, err
 	}
 
-	const query = `
+	const catalogQuery = `
+SELECT catalog_name
+FROM editor_resource_catalogs
+WHERE game_external_id = ? AND resource_type = ?
+ORDER BY sort_order ASC, id ASC
+`
+
+	catalogRows, err := s.db.QueryContext(ctx, catalogQuery, gameID, resourceType)
+	if err != nil {
+		return nil, err
+	}
+	defer catalogRows.Close()
+
+	groupMap := make(map[string]*storage.ResourceGroup) // 方便按目录名聚合资源
+	order := make([]string, 0)                          // 记录目录顺序，先放显式目录
+	for catalogRows.Next() {
+		var catalogName string // 当前目录名
+		if err := catalogRows.Scan(&catalogName); err != nil {
+			return nil, err
+		}
+		groupMap[catalogName] = &storage.ResourceGroup{Label: catalogName}
+		order = append(order, catalogName)
+	}
+	if err := catalogRows.Err(); err != nil {
+		return nil, err
+	}
+
+	const resourceQuery = `
 SELECT catalog_name, resource_id, name, url, size, uploaded_at, width, height, spine_id
 FROM editor_resources
 WHERE game_external_id = ? AND resource_type = ?
 ORDER BY catalog_sort_order ASC, resource_sort_order ASC, id ASC
 `
 
-	rows, err := s.db.QueryContext(ctx, query, gameID, resourceType)
+	resourceRows, err := s.db.QueryContext(ctx, resourceQuery, gameID, resourceType)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer resourceRows.Close()
 
-	groupMap := make(map[string]*storage.ResourceGroup) // 方便按目录名聚合资源
-	order := make([]string, 0)                          // 记录目录出现顺序
-	for rows.Next() {
+	for resourceRows.Next() {
 		var catalogName string        // 资源目录名
 		var item storage.ResourceInfo // 当前资源
 		var uploadedAt int64          // 上传时间戳
-		if err := rows.Scan(&catalogName, &item.ID, &item.Name, &item.URL, &item.Size, &uploadedAt, &item.Width, &item.Height, &item.SpineID); err != nil {
+		if err := resourceRows.Scan(&catalogName, &item.ID, &item.Name, &item.URL, &item.Size, &uploadedAt, &item.Width, &item.Height, &item.SpineID); err != nil {
 			return nil, err
 		}
 		item.Time = uploadedAt
@@ -712,7 +737,7 @@ ORDER BY catalog_sort_order ASC, resource_sort_order ASC, id ASC
 		}
 		group.Children = append(group.Children, item)
 	}
-	if err := rows.Err(); err != nil {
+	if err := resourceRows.Err(); err != nil {
 		return nil, err
 	}
 
@@ -780,6 +805,188 @@ WHERE game_external_id = ? AND (
 	return result, nil
 }
 
+// CreateResourceCatalogs 创建一个或多个素材分组；已存在的分组按幂等处理。
+func (s *Store) CreateResourceCatalogs(ctx context.Context, gameID string, resourceType int, names []string) error {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return err
+	}
+
+	normalized := normalizeCatalogNames(names) // 去空、去重后的分组列表
+	if len(normalized) == 0 {
+		return nil
+	}
+
+	nextSort, err := s.nextCatalogSortOrder(ctx, gameID, resourceType)
+	if err != nil {
+		return err
+	}
+
+	for _, name := range normalized {
+		const query = `
+INSERT INTO editor_resource_catalogs (
+	game_external_id,
+	resource_type,
+	catalog_name,
+	sort_order
+)
+VALUES (?, ?, ?, ?)
+ON DUPLICATE KEY UPDATE catalog_name = VALUES(catalog_name)
+`
+		if _, err := s.db.ExecContext(ctx, query, gameID, resourceType, name, nextSort); err != nil {
+			return err
+		}
+		nextSort++
+	}
+
+	return nil
+}
+
+// RenameResourceCatalog 重命名素材分组。
+func (s *Store) RenameResourceCatalog(ctx context.Context, gameID string, resourceType int, fromName string, toName string) error {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return err
+	}
+
+	fromName = strings.TrimSpace(fromName) // 旧分组名
+	toName = strings.TrimSpace(toName)     // 新分组名
+	if fromName == "" || toName == "" || fromName == toName {
+		return nil
+	}
+
+	if err := s.CreateResourceCatalogs(ctx, gameID, resourceType, []string{fromName}); err != nil {
+		return err
+	}
+
+	const updateCatalogQuery = `
+UPDATE editor_resource_catalogs
+SET catalog_name = ?
+WHERE game_external_id = ? AND resource_type = ? AND catalog_name = ?
+`
+	if _, err := s.db.ExecContext(ctx, updateCatalogQuery, toName, gameID, resourceType, fromName); err != nil {
+		return err
+	}
+
+	const updateResourceQuery = `
+UPDATE editor_resources
+SET catalog_name = ?
+WHERE game_external_id = ? AND resource_type = ? AND catalog_name = ?
+`
+	_, err := s.db.ExecContext(ctx, updateResourceQuery, toName, gameID, resourceType, fromName)
+	return err
+}
+
+// DeleteResourceCatalog 删除一个素材分组，并按前端文案一并删除组内素材。
+func (s *Store) DeleteResourceCatalog(ctx context.Context, gameID string, resourceType int, name string) error {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return err
+	}
+
+	name = strings.TrimSpace(name) // 待删除的分组名
+	if name == "" {
+		return nil
+	}
+
+	const deleteResourceQuery = `
+DELETE FROM editor_resources
+WHERE game_external_id = ? AND resource_type = ? AND catalog_name = ?
+`
+	if _, err := s.db.ExecContext(ctx, deleteResourceQuery, gameID, resourceType, name); err != nil {
+		return err
+	}
+
+	const deleteCatalogQuery = `
+DELETE FROM editor_resource_catalogs
+WHERE game_external_id = ? AND resource_type = ? AND catalog_name = ?
+`
+	_, err := s.db.ExecContext(ctx, deleteCatalogQuery, gameID, resourceType, name)
+	return err
+}
+
+// MoveResources 把一批资源移动到指定分组。
+func (s *Store) MoveResources(ctx context.Context, gameID string, resourceType int, ids []string, catalogName string) error {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return err
+	}
+
+	catalogName = strings.TrimSpace(catalogName) // 目标分组名
+	normalizedIDs := normalizeIDs(ids)           // 逗号分隔资源 ID 或 spineId
+	if catalogName == "" || len(normalizedIDs) == 0 {
+		return nil
+	}
+	if err := s.CreateResourceCatalogs(ctx, gameID, resourceType, []string{catalogName}); err != nil {
+		return err
+	}
+
+	query, args := buildResourceIDFilterQuery(
+		`
+UPDATE editor_resources
+SET catalog_name = ?
+WHERE game_external_id = ? AND resource_type = ? AND (
+`,
+		")",
+		gameID,
+		resourceType,
+		catalogName,
+		normalizedIDs,
+	)
+	_, err := s.db.ExecContext(ctx, query, args...)
+	return err
+}
+
+// DeleteResources 删除一批资源。
+func (s *Store) DeleteResources(ctx context.Context, gameID string, resourceType int, ids []string) error {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return err
+	}
+
+	normalizedIDs := normalizeIDs(ids) // 逗号分隔资源 ID 或 spineId
+	if len(normalizedIDs) == 0 {
+		return nil
+	}
+
+	query, args := buildResourceIDFilterQuery(
+		`
+DELETE FROM editor_resources
+WHERE game_external_id = ? AND resource_type = ? AND (
+`,
+		")",
+		gameID,
+		resourceType,
+		nil,
+		normalizedIDs,
+	)
+	_, err := s.db.ExecContext(ctx, query, args...)
+	return err
+}
+
+// RenameResource 更新资源展示名称；URL 保持不变，兼容历史引用。
+func (s *Store) RenameResource(ctx context.Context, gameID string, resourceType int, id string, toName string) error {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return err
+	}
+
+	id = strings.TrimSpace(id)         // 资源 ID 或 spineId
+	toName = strings.TrimSpace(toName) // 新展示名
+	if id == "" || toName == "" {
+		return nil
+	}
+
+	query, args := buildResourceIDFilterQuery(
+		`
+UPDATE editor_resources
+SET name = ?
+WHERE game_external_id = ? AND resource_type = ? AND (
+`,
+		")",
+		gameID,
+		resourceType,
+		toName,
+		[]string{id},
+	)
+	_, err := s.db.ExecContext(ctx, query, args...)
+	return err
+}
+
 // SaveUploadedResource 保存一条已完成直传的素材元数据。
 func (s *Store) SaveUploadedResource(ctx context.Context, resource storage.UploadedResource) error {
 	if _, err := s.GetGameInfo(ctx, resource.GameID); err != nil {
@@ -789,6 +996,9 @@ func (s *Store) SaveUploadedResource(ctx context.Context, resource storage.Uploa
 	catalogName := strings.TrimSpace(resource.CatalogName) // 当前阶段默认先进入 default 目录
 	if catalogName == "" {
 		catalogName = "default"
+	}
+	if err := s.CreateResourceCatalogs(ctx, resource.GameID, resource.ResourceType, []string{catalogName}); err != nil {
+		return err
 	}
 
 	const query = `
@@ -836,6 +1046,77 @@ ON DUPLICATE KEY UPDATE
 		resource.SpineID,
 	)
 	return err
+}
+
+// normalizeCatalogNames 清洗分组名并保持前端传入顺序。
+func normalizeCatalogNames(names []string) []string {
+	result := make([]string, 0, len(names)) // 归一化后的分组名列表
+	seen := make(map[string]bool)           // 避免重复创建同名分组
+	for _, rawName := range names {
+		for _, part := range strings.Split(rawName, ";") { // 多语言分组创建会一次传多个名字
+			name := strings.TrimSpace(part)
+			if name == "" || seen[name] {
+				continue
+			}
+			seen[name] = true
+			result = append(result, name)
+		}
+	}
+
+	return result
+}
+
+// normalizeIDs 清洗资源 ID 列表，兼容逗号分隔字符串拆分后的空值。
+func normalizeIDs(ids []string) []string {
+	result := make([]string, 0, len(ids)) // 归一化后的资源 ID 列表
+	seen := make(map[string]bool)         // 避免重复匹配同一条资源
+	for _, rawID := range ids {
+		id := strings.TrimSpace(rawID)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		result = append(result, id)
+	}
+
+	return result
+}
+
+// nextCatalogSortOrder 读取当前作品和类型下下一个可用的目录排序号。
+func (s *Store) nextCatalogSortOrder(ctx context.Context, gameID string, resourceType int) (int, error) {
+	const query = `
+SELECT COALESCE(MAX(sort_order), -1) + 1
+FROM editor_resource_catalogs
+WHERE game_external_id = ? AND resource_type = ?
+`
+
+	var nextSort int // 下一个目录排序号
+	if err := s.db.QueryRowContext(ctx, query, gameID, resourceType).Scan(&nextSort); err != nil {
+		return 0, err
+	}
+
+	return nextSort, nil
+}
+
+// buildResourceIDFilterQuery 构造兼容 resource_id 与 spine_id 的更新或删除 SQL。
+func buildResourceIDFilterQuery(prefix string, suffix string, gameID string, resourceType int, firstArg any, ids []string) (string, []any) {
+	args := make([]any, 0, 3+len(ids)*2) // SQL 参数列表
+	queryBuilder := strings.Builder{}    // 动态 SQL 构造器
+	queryBuilder.WriteString(prefix)
+	if firstArg != nil {
+		args = append(args, firstArg)
+	}
+	args = append(args, gameID, resourceType)
+	for index := range ids {
+		if index > 0 {
+			queryBuilder.WriteString(" OR ")
+		}
+		queryBuilder.WriteString("resource_id = ? OR spine_id = ?")
+		args = append(args, ids[index], ids[index])
+	}
+	queryBuilder.WriteString(suffix)
+
+	return queryBuilder.String(), args
 }
 
 // ListCommodities 返回指定作品下的商品列表。

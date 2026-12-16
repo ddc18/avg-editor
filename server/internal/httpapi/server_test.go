@@ -1025,6 +1025,144 @@ func TestFileUpload2AndDirectPutPersistResource(t *testing.T) {
 	}
 }
 
+// TestResourceCatalogLifecycle 验证步骤 19 的素材分组创建、重命名、删除和多语言批量创建。
+func TestResourceCatalogLifecycle(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	createReq := newJSONRequest(t, http.MethodPost, "/resource/createCatalog", map[string]any{
+		"gameId":  "1001",
+		"type":    1,
+		"catalog": "chapter-two",
+	})
+	createRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(createRecorder, createReq)
+	assertSuccessEnvelope(t, createRecorder, "create catalog")
+
+	renameReq := newJSONRequest(t, http.MethodPost, "/resource/renameCatalog", map[string]any{
+		"gameId":   "1001",
+		"type":     1,
+		"fromName": "chapter-two",
+		"toName":   "chapter-final",
+	})
+	renameRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(renameRecorder, renameReq)
+	assertSuccessEnvelope(t, renameRecorder, "rename catalog")
+
+	multiLangReq := newJSONRequest(t, http.MethodPost, "/resource/createCatalog", map[string]any{
+		"gameId":  "1001",
+		"type":    9,
+		"catalog": "ja-JP;ko-KR",
+	})
+	multiLangRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(multiLangRecorder, multiLangReq)
+	assertSuccessEnvelope(t, multiLangRecorder, "create multi language catalog")
+
+	queryRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(queryRecorder, httptest.NewRequest(http.MethodGet, "/resource/query?gameId=1001&type=1", nil))
+	labels := mustResourceGroupLabels(t, queryRecorder.Body.Bytes())
+	if len(labels) != 2 || labels[0] != "default" || labels[1] != "chapter-final" {
+		t.Fatalf("unexpected type 1 catalog labels: %#v", labels)
+	}
+
+	langQueryRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(langQueryRecorder, httptest.NewRequest(http.MethodGet, "/resource/query?gameId=1001&type=9", nil))
+	langLabels := mustResourceGroupLabels(t, langQueryRecorder.Body.Bytes())
+	if !containsString(langLabels, "ja-JP") || !containsString(langLabels, "ko-KR") {
+		t.Fatalf("unexpected type 9 catalog labels: %#v", langLabels)
+	}
+
+	deleteReq := newJSONRequest(t, http.MethodPost, "/resource/delCatalog", map[string]any{
+		"gameId": "1001",
+		"type":   1,
+		"name":   "chapter-final",
+	})
+	deleteRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(deleteRecorder, deleteReq)
+	assertSuccessEnvelope(t, deleteRecorder, "delete catalog")
+
+	queryAfterDelete := httptest.NewRecorder()
+	server.Handler().ServeHTTP(queryAfterDelete, httptest.NewRequest(http.MethodGet, "/resource/query?gameId=1001&type=1", nil))
+	labelsAfterDelete := mustResourceGroupLabels(t, queryAfterDelete.Body.Bytes())
+	if len(labelsAfterDelete) != 1 || labelsAfterDelete[0] != "default" {
+		t.Fatalf("unexpected labels after delete catalog: %#v", labelsAfterDelete)
+	}
+}
+
+// TestResourceMoveRenameAndDeleteFlow 验证步骤 20 的移动、改名、单删与批量删除。
+func TestResourceMoveRenameAndDeleteFlow(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	createCatalogReq := newJSONRequest(t, http.MethodPost, "/resource/createCatalog", map[string]any{
+		"gameId":  "1001",
+		"type":    1,
+		"catalog": "folder-a",
+	})
+	createCatalogRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(createCatalogRecorder, createCatalogReq)
+	assertSuccessEnvelope(t, createCatalogRecorder, "prepare catalog for move")
+
+	resourceID1 := uploadTestResource(t, server, "move-target.png", []byte("move-resource-1"), 1) // 用于移动与改名的素材
+	resourceID2 := uploadTestResource(t, server, "batch-a.png", []byte("batch-remove-a"), 1)      // 用于批量删除的素材 A
+	resourceID3 := uploadTestResource(t, server, "batch-b.png", []byte("batch-remove-b"), 1)      // 用于批量删除的素材 B
+
+	moveReq := newJSONRequest(t, http.MethodPost, "/resource/move", map[string]any{
+		"gameId":   "1001",
+		"type":     1,
+		"imageIds": resourceID1,
+		"catalog":  "folder-a",
+	})
+	moveRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(moveRecorder, moveReq)
+	assertSuccessEnvelope(t, moveRecorder, "move resource")
+
+	renameFileReq := newJSONRequest(t, http.MethodPost, "/resource/renameFile", map[string]any{
+		"gameId": "1001",
+		"type":   1,
+		"id":     resourceID1,
+		"toName": "renamed-target.png",
+	})
+	renameFileRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(renameFileRecorder, renameFileReq)
+	assertSuccessEnvelope(t, renameFileRecorder, "rename resource")
+
+	queryRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(queryRecorder, httptest.NewRequest(http.MethodGet, "/resource/query?gameId=1001&type=1", nil))
+	groupMap := mustResourceGroupMap(t, queryRecorder.Body.Bytes())
+	if !containsResourceName(groupMap["folder-a"], "renamed-target.png") {
+		t.Fatalf("moved group missing renamed resource: %#v", groupMap["folder-a"])
+	}
+
+	batchDeleteReq := newJSONRequest(t, http.MethodPost, "/resource/batchRemove", map[string]any{
+		"gameId":   "1001",
+		"type":     1,
+		"imageIds": resourceID2 + "," + resourceID3,
+	})
+	batchDeleteRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(batchDeleteRecorder, batchDeleteReq)
+	assertSuccessEnvelope(t, batchDeleteRecorder, "batch remove resources")
+
+	batchInfoRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(batchInfoRecorder, httptest.NewRequest(http.MethodGet, "/resource/getImageInfo?gameId=1001&ids="+resourceID2+","+resourceID3, nil))
+	if len(mustResourceInfoList(t, batchInfoRecorder.Body.Bytes())) != 0 {
+		t.Fatalf("expected batch removed resources to disappear")
+	}
+
+	deleteFileReq := newJSONRequest(t, http.MethodPost, "/resource/delFile", map[string]any{
+		"gameId":  "1001",
+		"type":    1,
+		"imageId": resourceID1,
+	})
+	deleteFileRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(deleteFileRecorder, deleteFileReq)
+	assertSuccessEnvelope(t, deleteFileRecorder, "delete single resource")
+
+	singleInfoRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(singleInfoRecorder, httptest.NewRequest(http.MethodGet, "/resource/getImageInfo?gameId=1001&ids="+resourceID1, nil))
+	if len(mustResourceInfoList(t, singleInfoRecorder.Body.Bytes())) != 0 {
+		t.Fatalf("expected deleted resource to disappear")
+	}
+}
+
 // TestCommodityQueryListReturnsJSONString 验证商品列表按 JSON 字符串返回。
 func TestCommodityQueryListReturnsJSONString(t *testing.T) {
 	server := newTestServer() // 使用固定样本构造测试服务
@@ -1679,6 +1817,180 @@ func newTestServer() *Server {
 	})
 
 	return New(store, log.New(io.Discard, "", 0))
+}
+
+// newJSONRequest 构造一条 JSON 请求，减少资源写接口测试里的重复样板。
+func newJSONRequest(t *testing.T, method string, target string, payload any) *http.Request {
+	t.Helper()
+
+	body, err := json.Marshal(payload) // 序列化测试请求体
+	if err != nil {
+		t.Fatalf("marshal json payload failed: %v", err)
+	}
+
+	req := httptest.NewRequest(method, target, bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	return req
+}
+
+// assertSuccessEnvelope 断言写接口返回成功外壳。
+func assertSuccessEnvelope(t *testing.T, recorder *httptest.ResponseRecorder, action string) {
+	t.Helper()
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("%s returned unexpected status code: got %d want %d", action, recorder.Code, http.StatusOK)
+	}
+
+	var envelope responseEnvelope // 当前接口返回的统一响应
+	mustDecodeJSON(t, recorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("%s expected success envelope, got message=%d", action, envelope.Message)
+	}
+}
+
+// uploadTestResource 走一遍 upload2 和 PUT，把测试素材写进当前服务实例。
+func uploadTestResource(t *testing.T, server *Server, fileName string, data []byte, resourceType int) string {
+	t.Helper()
+
+	body := &bytes.Buffer{}             // multipart 表单缓冲区
+	writer := multipart.NewWriter(body) // 复用 upload2 的真实请求形态
+	if err := writer.WriteField("file", fileName); err != nil {
+		t.Fatalf("write test upload file field failed: %v", err)
+	}
+	if err := writer.WriteField("gameId", "1001"); err != nil {
+		t.Fatalf("write test upload gameId field failed: %v", err)
+	}
+	params := map[string]any{
+		"size":   len(data),
+		"width":  0,
+		"height": 0,
+		"type":   resourceType,
+	}
+	paramsJSON, err := json.Marshal(params) // upload2 的 params JSON
+	if err != nil {
+		t.Fatalf("marshal upload params failed: %v", err)
+	}
+	if err := writer.WriteField("params", string(paramsJSON)); err != nil {
+		t.Fatalf("write test upload params field failed: %v", err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatalf("close test upload multipart writer failed: %v", err)
+	}
+
+	grantReq := httptest.NewRequest(http.MethodPost, "/file/upload2", body)
+	grantReq.Header.Set("Content-Type", writer.FormDataContentType())
+	grantReq.Host = "127.0.0.1:8080"
+	grantRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(grantRecorder, grantReq)
+	assertSuccessEnvelope(t, grantRecorder, "grant upload resource")
+
+	var envelope responseEnvelope // upload2 返回的统一响应
+	mustDecodeJSON(t, grantRecorder.Body.Bytes(), &envelope)
+	var grant fileUploadGrant // upload2 返回的直传授权信息
+	mustDecodeJSON(t, envelope.Data, &grant)
+
+	putURL, err := url.Parse(grant.PresignedURL) // 从绝对地址中取出当前服务 path
+	if err != nil {
+		t.Fatalf("parse test upload presigned url failed: %v", err)
+	}
+	putReq := httptest.NewRequest(http.MethodPut, putURL.RequestURI(), bytes.NewReader(data))
+	putReq.Host = "127.0.0.1:8080"
+	putRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(putRecorder, putReq)
+	if putRecorder.Code != http.StatusOK {
+		t.Fatalf("upload test resource returned unexpected status code: got %d want %d", putRecorder.Code, http.StatusOK)
+	}
+
+	return grant.ID
+}
+
+// mustResourceGroupLabels 把素材分组响应解析为仅含 label 的切片。
+func mustResourceGroupLabels(t *testing.T, payload []byte) []string {
+	t.Helper()
+
+	var envelope responseEnvelope // 当前素材分组响应
+	mustDecodeJSON(t, payload, &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success resource group envelope, got message=%d", envelope.Message)
+	}
+
+	var dataString string // 被字符串包裹的素材分组 JSON
+	mustDecodeJSON(t, envelope.Data, &dataString)
+	var groups []map[string]any // 素材分组数组
+	mustDecodeJSON(t, []byte(dataString), &groups)
+
+	labels := make([]string, 0, len(groups)) // 分组名称列表
+	for _, group := range groups {
+		labels = append(labels, group["label"].(string))
+	}
+
+	return labels
+}
+
+// mustResourceGroupMap 把素材分组响应解析为按 label 索引的子项列表。
+func mustResourceGroupMap(t *testing.T, payload []byte) map[string][]map[string]any {
+	t.Helper()
+
+	var envelope responseEnvelope // 当前素材分组响应
+	mustDecodeJSON(t, payload, &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success resource group envelope, got message=%d", envelope.Message)
+	}
+
+	var dataString string // 被字符串包裹的素材分组 JSON
+	mustDecodeJSON(t, envelope.Data, &dataString)
+	var groups []map[string]any // 素材分组数组
+	mustDecodeJSON(t, []byte(dataString), &groups)
+
+	result := make(map[string][]map[string]any, len(groups)) // 按分组名索引的资源列表
+	for _, group := range groups {
+		childrenAny, _ := group["children"].([]any) // 当前分组子项
+		children := make([]map[string]any, 0, len(childrenAny))
+		for _, child := range childrenAny {
+			children = append(children, child.(map[string]any))
+		}
+		result[group["label"].(string)] = children
+	}
+
+	return result
+}
+
+// mustResourceInfoList 把资源详情响应解析为对象数组。
+func mustResourceInfoList(t *testing.T, payload []byte) []map[string]any {
+	t.Helper()
+
+	var envelope responseEnvelope // 当前资源详情响应
+	mustDecodeJSON(t, payload, &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success resource info envelope, got message=%d", envelope.Message)
+	}
+
+	var dataString string // 资源详情接口返回的 JSON 文本
+	mustDecodeJSON(t, envelope.Data, &dataString)
+	var resources []map[string]any // 资源详情数组
+	mustDecodeJSON(t, []byte(dataString), &resources)
+	return resources
+}
+
+// containsString 判断字符串切片中是否包含目标值。
+func containsString(values []string, target string) bool {
+	for _, value := range values {
+		if value == target {
+			return true
+		}
+	}
+
+	return false
+}
+
+// containsResourceName 判断资源列表中是否存在指定名称。
+func containsResourceName(resources []map[string]any, targetName string) bool {
+	for _, resource := range resources {
+		if resource["name"] == targetName {
+			return true
+		}
+	}
+
+	return false
 }
 
 // mustDecodeJSON 统一处理测试里的 JSON 解码错误。

@@ -540,6 +540,202 @@ func (s *Store) ListResourcesByIDs(ctx context.Context, gameID string, ids []str
 	return result, nil
 }
 
+// CreateResourceCatalogs 创建一个或多个素材分组；已存在的分组直接跳过。
+func (s *Store) CreateResourceCatalogs(ctx context.Context, gameID string, resourceType int, names []string) error {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return err
+	}
+
+	for _, rawName := range names {
+		for _, part := range strings.Split(rawName, ";") { // 多语言批量创建会一次传入多个分组名
+			name := strings.TrimSpace(part) // 单个分组名
+			if name == "" || s.findResourceGroupIndex(gameID, resourceType, name) >= 0 {
+				continue
+			}
+
+			s.resources[gameID] = append(s.resources[gameID], SeedResourceGroup{
+				Type:     resourceType,         // 当前资源类型
+				Label:    name,                 // 新分组名称
+				Children: []SeedResourceInfo{}, // 空分组也要能被 queryList 读出来
+			})
+		}
+	}
+
+	return nil
+}
+
+// RenameResourceCatalog 重命名素材分组，并把组内资源的目录标签一起迁移。
+func (s *Store) RenameResourceCatalog(ctx context.Context, gameID string, resourceType int, fromName string, toName string) error {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return err
+	}
+
+	fromName = strings.TrimSpace(fromName) // 旧分组名
+	toName = strings.TrimSpace(toName)     // 新分组名
+	if fromName == "" || toName == "" || fromName == toName {
+		return nil
+	}
+	if s.findResourceGroupIndex(gameID, resourceType, toName) >= 0 {
+		return nil
+	}
+
+	index := s.findResourceGroupIndex(gameID, resourceType, fromName) // 命中的原分组下标
+	if index < 0 {
+		return nil
+	}
+
+	s.resources[gameID][index].Label = toName
+	return nil
+}
+
+// DeleteResourceCatalog 删除整个素材分组，并清理组内资源索引。
+func (s *Store) DeleteResourceCatalog(ctx context.Context, gameID string, resourceType int, name string) error {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return err
+	}
+
+	index := s.findResourceGroupIndex(gameID, resourceType, strings.TrimSpace(name)) // 命中的分组下标
+	if index < 0 {
+		return nil
+	}
+
+	for _, item := range s.resources[gameID][index].Children {
+		delete(s.lookup, item.ID)
+		if item.SpineID != "" {
+			delete(s.lookup, item.SpineID)
+		}
+	}
+
+	s.resources[gameID] = append(s.resources[gameID][:index], s.resources[gameID][index+1:]...)
+	return nil
+}
+
+// MoveResources 将资源移动到目标分组；目标分组不存在时按步骤 19 的规则自动补建。
+func (s *Store) MoveResources(ctx context.Context, gameID string, resourceType int, ids []string, catalogName string) error {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return err
+	}
+
+	targetCatalog := strings.TrimSpace(catalogName) // 目标分组名称
+	if targetCatalog == "" || len(ids) == 0 {
+		return nil
+	}
+	if err := s.CreateResourceCatalogs(ctx, gameID, resourceType, []string{targetCatalog}); err != nil {
+		return err
+	}
+
+	targetIndex := s.findResourceGroupIndex(gameID, resourceType, targetCatalog) // 目标分组下标
+	if targetIndex < 0 {
+		return nil
+	}
+
+	idSet := make(map[string]bool, len(ids)) // 待移动资源集合，兼容 resourceId 与 spineId
+	for _, id := range ids {
+		idSet[strings.TrimSpace(id)] = true
+	}
+
+	moved := make([]SeedResourceInfo, 0, len(ids)) // 待迁移的资源列表
+	for groupIndex := range s.resources[gameID] {
+		group := &s.resources[gameID][groupIndex]
+		if group.Type != resourceType {
+			continue
+		}
+
+		kept := make([]SeedResourceInfo, 0, len(group.Children)) // 移动后的保留资源
+		for _, item := range group.Children {
+			if idSet[item.ID] || (item.SpineID != "" && idSet[item.SpineID]) {
+				moved = append(moved, item)
+				continue
+			}
+			kept = append(kept, item)
+		}
+		group.Children = kept
+	}
+
+	targetChildren := s.resources[gameID][targetIndex].Children // 目标分组现有资源
+	for _, item := range moved {
+		if containsResource(targetChildren, item.ID, item.SpineID) {
+			continue
+		}
+		targetChildren = append(targetChildren, item)
+	}
+	s.resources[gameID][targetIndex].Children = targetChildren
+	return nil
+}
+
+// DeleteResources 删除一批资源，并同步清理 lookup 索引。
+func (s *Store) DeleteResources(ctx context.Context, gameID string, resourceType int, ids []string) error {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return err
+	}
+
+	if len(ids) == 0 {
+		return nil
+	}
+	idSet := make(map[string]bool, len(ids)) // 待删除资源集合
+	for _, id := range ids {
+		idSet[strings.TrimSpace(id)] = true
+	}
+
+	for groupIndex := range s.resources[gameID] {
+		group := &s.resources[gameID][groupIndex]
+		if group.Type != resourceType {
+			continue
+		}
+
+		kept := make([]SeedResourceInfo, 0, len(group.Children)) // 删除后的剩余资源
+		for _, item := range group.Children {
+			if idSet[item.ID] || (item.SpineID != "" && idSet[item.SpineID]) {
+				delete(s.lookup, item.ID)
+				if item.SpineID != "" {
+					delete(s.lookup, item.SpineID)
+				}
+				continue
+			}
+			kept = append(kept, item)
+		}
+		group.Children = kept
+	}
+
+	return nil
+}
+
+// RenameResource 更新单个资源的展示名称；URL 保持不变，兼容已存引用。
+func (s *Store) RenameResource(ctx context.Context, gameID string, resourceType int, id string, toName string) error {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return err
+	}
+
+	id = strings.TrimSpace(id)         // 资源 ID 或 spineId
+	toName = strings.TrimSpace(toName) // 新的展示名称
+	if id == "" || toName == "" {
+		return nil
+	}
+
+	for groupIndex := range s.resources[gameID] {
+		group := &s.resources[gameID][groupIndex]
+		if group.Type != resourceType {
+			continue
+		}
+
+		for itemIndex := range group.Children {
+			item := &group.Children[itemIndex]
+			if item.ID != id && item.SpineID != id {
+				continue
+			}
+
+			item.Name = toName
+			s.lookup[item.ID] = *item
+			if item.SpineID != "" {
+				s.lookup[item.SpineID] = *item
+			}
+			return nil
+		}
+	}
+
+	return nil
+}
+
 // SaveUploadedResource 记录一条已完成直传的素材元数据。
 func (s *Store) SaveUploadedResource(ctx context.Context, resource storage.UploadedResource) error {
 	if _, err := s.GetGameInfo(ctx, resource.GameID); err != nil {
@@ -596,6 +792,28 @@ func (s *Store) SaveUploadedResource(ctx context.Context, resource storage.Uploa
 
 	s.resources[resource.GameID][groupIndex].Children = append(children, info)
 	return nil
+}
+
+// findResourceGroupIndex 返回指定作品和类型下分组的下标。
+func (s *Store) findResourceGroupIndex(gameID string, resourceType int, label string) int {
+	for index, group := range s.resources[gameID] {
+		if group.Type == resourceType && group.Label == label {
+			return index
+		}
+	}
+
+	return -1
+}
+
+// containsResource 判断目标分组中是否已存在同一条资源。
+func containsResource(children []SeedResourceInfo, id string, spineID string) bool {
+	for _, item := range children {
+		if item.ID == id || (spineID != "" && item.SpineID == spineID) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // ListCommodities 返回指定作品下的商品列表。

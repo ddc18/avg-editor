@@ -117,6 +117,12 @@ type BootstrapStore interface {
 	DeleteFavorItem(ctx context.Context, gameID string, name string) error
 	ListResourceGroups(ctx context.Context, gameID string, resourceType int) ([]ResourceGroup, error)
 	ListResourcesByIDs(ctx context.Context, gameID string, ids []string) ([]ResourceInfo, error)
+	CreateResourceCatalogs(ctx context.Context, gameID string, resourceType int, names []string) error
+	RenameResourceCatalog(ctx context.Context, gameID string, resourceType int, fromName string, toName string) error
+	DeleteResourceCatalog(ctx context.Context, gameID string, resourceType int, name string) error
+	MoveResources(ctx context.Context, gameID string, resourceType int, ids []string, catalogName string) error
+	DeleteResources(ctx context.Context, gameID string, resourceType int, ids []string) error
+	RenameResource(ctx context.Context, gameID string, resourceType int, id string, toName string) error
 	SaveUploadedResource(ctx context.Context, resource UploadedResource) error
 	ListCommodities(ctx context.Context, gameID string, productType int) ([]Commodity, error)
 }
