@@ -4,12 +4,55 @@
 
 ## 当前状态
 
-- 当前目标：在已完成 M3 的普通素材管理链路基础上，继续推进 Spine 组装与更完整的页面验收。
-- 当前阶段：已完成步骤 13、14、15、16、17、18、19、20；函数写链路、UI 写链路、设置/多语言/常用组件写链路、剧情查找替换、普通文件签名直传，以及素材目录/多语言建组/改名/移动/删除链路已经接通。
+- 当前目标：在已完成 M3 的素材与 Spine 组装链路基础上，继续推进页面级真实点击验收，并准备进入后续 M3/M4 步骤。
+- 当前阶段：已完成步骤 13、14、15、16、17、18、19、20、21；函数写链路、UI 写链路、设置/多语言/常用组件写链路、剧情查找替换、普通文件签名直传、素材目录/多语言建组/改名/移动/删除，以及 Spine 组装与回读链路已经接通。
 - 下一步：
-  - 进入步骤 21，完成 Spine 组装与回读。
-  - 页面侧上传现在已不再卡在 `resource/move`，可继续补一轮真实点击验收，重点覆盖：新建目录、上传、移动、重命名、删除、多语言分组。
-  - 页面侧的保存、还原、入口切换、导入/导出虽已有 Playwright 冒烟基座，但 M2 写链路的真实点击验收仍可继续补强。
+  - 先执行数据库迁移 `server/migrations/0007_step21_spines.sql`，让本地 MySQL 与新代码保持一致。
+  - 页面侧可继续补一轮真实点击验收，重点覆盖：Spine 新建、替换子文件、下载 ZIP、删除 Spine 组，以及普通素材的新建目录/上传/移动/重命名/删除。
+  - Playwright 冒烟基座已可复用，M2/M3 的页面写链路验收仍建议继续补强。
+
+### 2026-12-16 21. 完成步骤 21 的 Spine 组装与回读
+
+- 对应实施步骤：21
+- 存储层变更：
+  - `server/internal/storage/memory/store.go` 与 `server/internal/storage/mysql/store.go` 均已实现：
+    - `CreateSpine`
+    - `SaveSpine`
+    - `GetSpine`
+  - `SaveSpine` 会同步维护一条 type=8 的组级资源：
+    - `resource_id = spineId`
+    - `spine_id = spineId`
+    - 预览图沿用封面资源
+  - `DeleteResources(type=8)` 已升级为级联删除：
+    - Spine 组装记录
+    - type=8 组级资源
+    - 关联的 cover / atlas / json / png 子文件
+- HTTP 接口变更：
+  - 新增路由与 handler：
+    - `POST /spine/create`
+    - `POST /spine/edit`
+    - `GET /spine/query`
+  - `POST /spine/edit` 已按前端真实协议兼容：
+    - `gameId` 在 query
+    - 组装字段在 body
+    - `pics` 使用分号串并按原顺序保存
+- 上传链路修正：
+  - `POST /file/upload2` 现在兼容 multipart 字段 `type=2`
+  - Spine 子文件上传不再错误落成普通素材类型，atlas/json/png 会按 Spine 子文件路径落库
+- 数据库迁移：
+  - 新增 `server/migrations/0007_step21_spines.sql`
+  - 新表：
+    - `editor_spines`
+- 测试补充：
+  - `server/internal/httpapi/server_test.go` 新增 Spine 闭环用例，覆盖：
+    - `spine/create`
+    - `spine/edit`
+    - `spine/query`
+    - `upload2` 对 `type=2` 的兼容
+    - type=8 资源移动
+    - type=8 删除时对子文件的级联清理
+- 验证结果：
+  - `"/Users/mengdongpeng/.local/toolchains/go-1.27.5/bin/go" test ./...` 已通过
 
 ## 已完成步骤
 
@@ -100,15 +143,14 @@
 
 ### 紧接下一步
 
-1. 进入步骤 14，补齐 UI 节点的创建、复制、写树和删除
+1. 在本地 MySQL 执行 `server/migrations/0007_step21_spines.sql`
 2. 继续沿用当前本地联调环境：
    - Go：`127.0.0.1:8080`
    - 前端：test 模式指向本地 Go
-3. 完成步骤 14 后继续步骤 15，补齐 UI 表单保存、还原和两个入口标记
-4. 若需补强步骤 12、13、16：
-   - 新增一段包含真实对白文本的剧情
-   - 再复核 `story/words` 的字数统计口径
-   - 补一次设置页和多语言页的浏览器保存回读验收
+3. 优先补页面级真实点击验收：
+   - Spine 新建、替换子文件、下载 ZIP、删除 Spine 组
+   - 普通素材新建目录、上传、移动、重命名、删除、多语言分组
+4. 页面侧验收稳定后，再继续后续 M3/M4 步骤
 
 ### 2026-12-14 3. 初始化数据库并验证服务可启动
 

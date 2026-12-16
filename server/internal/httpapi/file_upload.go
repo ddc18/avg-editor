@@ -76,6 +76,10 @@ func (s *Server) handleFileUpload2(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid params", http.StatusBadRequest)
 		return
 	}
+	resourceType := params.Type // 普通素材上传仍沿用 params.type
+	if strings.TrimSpace(r.FormValue("type")) == "2" {
+		resourceType = 2 // Spine 子文件上传实际依赖 multipart 里的 type=2，而不是 params.type。
+	}
 
 	resourceID, err := newUploadID()
 	if err != nil {
@@ -99,7 +103,7 @@ func (s *Server) handleFileUpload2(w http.ResponseWriter, r *http.Request) {
 		ResourceID:   resourceID,                        // 本次上传对应的资源 ID
 		GameID:       gameID,                            // 资源归属的作品 ID
 		FileName:     fileName,                          // 清洗后的文件名
-		ResourceType: params.Type,                       // 普通上传的素材类型
+		ResourceType: resourceType,                      // 兼容普通上传与 Spine 子文件上传两种来源
 		Size:         params.Size,                       // 前端上报的文件大小
 		Width:        params.Width,                      // 图片宽度
 		Height:       params.Height,                     // 图片高度

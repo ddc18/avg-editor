@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	"avg-editor-html/server/internal/storage"
@@ -1163,6 +1164,136 @@ func TestResourceMoveRenameAndDeleteFlow(t *testing.T) {
 	}
 }
 
+// TestSpineCreateEditQueryAndDeleteFlow 验证步骤 21 的 Spine 创建、组装、回读和级联删除闭环。
+func TestSpineCreateEditQueryAndDeleteFlow(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	createReq := newJSONRequest(t, http.MethodPost, "/spine/create", map[string]any{
+		"gameId": "1001",
+	})
+	createRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(createRecorder, createReq)
+	assertSuccessEnvelope(t, createRecorder, "create spine")
+
+	var envelope responseEnvelope // spine/create 返回的统一响应
+	mustDecodeJSON(t, createRecorder.Body.Bytes(), &envelope)
+	var spineID string // 新建的 Spine 组 ID
+	mustDecodeJSON(t, envelope.Data, &spineID)
+	if spineID == "" {
+		t.Fatalf("expected non-empty spine id")
+	}
+
+	coverID := uploadTestResource(t, server, "spine-cover.png", []byte("spine-cover-bytes"), 0) // 封面按普通上传路径保存
+	atlasID := uploadTestResourceWithOptions(t, server, uploadTestResourceOptions{
+		FileName:   "hero.atlas",
+		Data:       []byte("page-a.png\npage-b.png\n"),
+		ParamsType: 0,
+		FormType:   "2",
+		SpineID:    spineID,
+	})
+	jsonID := uploadTestResourceWithOptions(t, server, uploadTestResourceOptions{
+		FileName:   "hero.json",
+		Data:       []byte(`{"skeleton":{"width":640,"height":360}}`),
+		ParamsType: 0,
+		FormType:   "2",
+		SpineID:    spineID,
+	})
+	picID1 := uploadTestResourceWithOptions(t, server, uploadTestResourceOptions{
+		FileName:   "page-a.png",
+		Data:       []byte("page-a-bytes"),
+		ParamsType: 0,
+		FormType:   "2",
+		SpineID:    spineID,
+	})
+	picID2 := uploadTestResourceWithOptions(t, server, uploadTestResourceOptions{
+		FileName:   "page-b.png",
+		Data:       []byte("page-b-bytes"),
+		ParamsType: 0,
+		FormType:   "2",
+		SpineID:    spineID,
+	})
+
+	type2QueryRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(type2QueryRecorder, httptest.NewRequest(http.MethodGet, "/resource/query?gameId=1001&type=2", nil))
+	type2Groups := mustResourceGroupMap(t, type2QueryRecorder.Body.Bytes())
+	if !containsResourceName(type2Groups["default"], "hero.atlas") || !containsResourceName(type2Groups["default"], "hero.json") {
+		t.Fatalf("expected spine child files to be stored as type 2 resources: %#v", type2Groups["default"])
+	}
+
+	editReq := newJSONRequest(t, http.MethodPost, "/spine/edit?gameId=1001", map[string]any{
+		"id":     spineID,
+		"cover":  coverID,
+		"atlas":  atlasID,
+		"json":   jsonID,
+		"pics":   picID1 + ";" + picID2,
+		"width":  640,
+		"height": 360,
+	})
+	editRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(editRecorder, editReq)
+	assertSuccessEnvelope(t, editRecorder, "edit spine")
+
+	querySpineRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(querySpineRecorder, httptest.NewRequest(http.MethodGet, "/spine/query?id="+spineID, nil))
+	mustDecodeJSON(t, querySpineRecorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected query spine success response, got message=%d", envelope.Message)
+	}
+
+	var detail storage.SpineBundleDetail // spine/query 返回的完整组装结果
+	mustDecodeJSON(t, envelope.Data, &detail)
+	if detail.Cover != coverID || detail.Atlas != atlasID || detail.JSON != jsonID {
+		t.Fatalf("unexpected spine detail ids: %#v", detail)
+	}
+	if len(detail.Pics) != 2 || detail.Pics[0] != picID1 || detail.Pics[1] != picID2 {
+		t.Fatalf("unexpected spine pics order: %#v", detail.Pics)
+	}
+	if len(detail.PicURLs) != 2 || detail.CoverURL == "" || detail.AtlasURL == "" || detail.JSONURL == "" {
+		t.Fatalf("expected query spine to return all file urls: %#v", detail)
+	}
+
+	infoRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(infoRecorder, httptest.NewRequest(http.MethodGet, "/resource/getImageInfo?gameId=1001&ids="+spineID, nil))
+	infoList := mustResourceInfoList(t, infoRecorder.Body.Bytes())
+	if len(infoList) != 1 {
+		t.Fatalf("expected one group-level spine resource, got %#v", infoList)
+	}
+	if infoList[0]["id"] != spineID || infoList[0]["spineId"] != spineID {
+		t.Fatalf("unexpected spine resource info: %#v", infoList[0])
+	}
+
+	moveReq := newJSONRequest(t, http.MethodPost, "/resource/move", map[string]any{
+		"gameId":   "1001",
+		"type":     8,
+		"imageIds": spineID,
+		"catalog":  "role-bundles",
+	})
+	moveRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(moveRecorder, moveReq)
+	assertSuccessEnvelope(t, moveRecorder, "move spine resource")
+
+	groupRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(groupRecorder, httptest.NewRequest(http.MethodGet, "/resource/query?gameId=1001&type=8", nil))
+	groupMap := mustResourceGroupMap(t, groupRecorder.Body.Bytes())
+	if !containsResourceName(groupMap["role-bundles"], "spine-cover.png") {
+		t.Fatalf("expected moved spine group to appear in target catalog: %#v", groupMap["role-bundles"])
+	}
+
+	deleteRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(deleteRecorder, newJSONRequest(t, http.MethodPost, "/resource/delFile", map[string]any{
+		"gameId":  "1001",
+		"type":    8,
+		"imageId": spineID,
+	}))
+	assertSuccessEnvelope(t, deleteRecorder, "delete spine resource")
+
+	cascadeRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(cascadeRecorder, httptest.NewRequest(http.MethodGet, "/resource/getImageInfo?gameId=1001&ids="+strings.Join([]string{spineID, coverID, atlasID, jsonID, picID1, picID2}, ","), nil))
+	if len(mustResourceInfoList(t, cascadeRecorder.Body.Bytes())) != 0 {
+		t.Fatalf("expected spine group and child files to disappear after type 8 delete")
+	}
+}
+
 // TestCommodityQueryListReturnsJSONString 验证商品列表按 JSON 字符串返回。
 func TestCommodityQueryListReturnsJSONString(t *testing.T) {
 	server := newTestServer() // 使用固定样本构造测试服务
@@ -1808,6 +1939,18 @@ func newTestServer() *Server {
 			"res-spine-cover-1001": {ID: "res-spine-cover-1001", Name: "spine-cover-demo.png", URL: "https://example.com/spine-cover-demo.png", Size: 210944, Time: 1734163203, Width: 720, Height: 1280, SpineID: "spine-group-1001"},
 			"spine-group-1001":     {ID: "res-spine-cover-1001", Name: "spine-cover-demo.png", URL: "https://example.com/spine-cover-demo.png", Size: 210944, Time: 1734163203, Width: 720, Height: 1280, SpineID: "spine-group-1001"},
 		},
+		Spines: map[string]storage.SpineBundle{
+			"spine-group-1001": {
+				ID:     "spine-group-1001",             // 已存在的 Spine 组 ID
+				GameID: "1001",                         // 所属作品 ID
+				Cover:  "res-spine-cover-1001",         // 当前样本的封面资源 ID
+				Atlas:  "res-spine-atlas-1001-missing", // 旧样本不参与查询，仅保持数据形态完整
+				JSON:   "res-spine-json-1001-missing",  // 旧样本不参与查询，仅保持数据形态完整
+				Pics:   []string{},                     // 当前基础样本不依赖 png 详情
+				Width:  720,                            // 样本逻辑宽度
+				Height: 1280,                           // 样本逻辑高度
+			},
+		},
 		Commodities: map[string][]storage.Commodity{
 			"1001": {
 				{ID: "goods-single-1001", Name: "金币礼包", ProductType: 1, Type: 2, PriceCoins: 10, PriceCoupons: 0, BuyNum: 1, Effect: `[{"varName":"gold","value":100,"operation":"ADD"}]`},
@@ -1849,21 +1992,41 @@ func assertSuccessEnvelope(t *testing.T, recorder *httptest.ResponseRecorder, ac
 
 // uploadTestResource 走一遍 upload2 和 PUT，把测试素材写进当前服务实例。
 func uploadTestResource(t *testing.T, server *Server, fileName string, data []byte, resourceType int) string {
+	return uploadTestResourceWithOptions(t, server, uploadTestResourceOptions{
+		FileName:   fileName,
+		Data:       data,
+		ParamsType: resourceType,
+	})
+}
+
+type uploadTestResourceOptions struct {
+	FileName   string // 上传文件名
+	Data       []byte // 上传文件内容
+	ParamsType int    // 写入 params.type 的素材类型
+	FormType   string // 额外 multipart type 字段，Spine 子文件上传时为 2
+	SpineID    string // Spine 子文件所属的 Spine 组 ID
+}
+
+// uploadTestResourceWithOptions 复用 upload2 + PUT 真实流程，覆盖 Spine 子文件上传参数。
+func uploadTestResourceWithOptions(t *testing.T, server *Server, options uploadTestResourceOptions) string {
 	t.Helper()
 
 	body := &bytes.Buffer{}             // multipart 表单缓冲区
 	writer := multipart.NewWriter(body) // 复用 upload2 的真实请求形态
-	if err := writer.WriteField("file", fileName); err != nil {
+	if err := writer.WriteField("file", options.FileName); err != nil {
 		t.Fatalf("write test upload file field failed: %v", err)
 	}
 	if err := writer.WriteField("gameId", "1001"); err != nil {
 		t.Fatalf("write test upload gameId field failed: %v", err)
 	}
 	params := map[string]any{
-		"size":   len(data),
+		"size":   len(options.Data),
 		"width":  0,
 		"height": 0,
-		"type":   resourceType,
+		"type":   options.ParamsType,
+	}
+	if options.SpineID != "" {
+		params["spineId"] = options.SpineID // Spine 子文件上传时需要把组 ID 透传给后端。
 	}
 	paramsJSON, err := json.Marshal(params) // upload2 的 params JSON
 	if err != nil {
@@ -1871,6 +2034,11 @@ func uploadTestResource(t *testing.T, server *Server, fileName string, data []by
 	}
 	if err := writer.WriteField("params", string(paramsJSON)); err != nil {
 		t.Fatalf("write test upload params field failed: %v", err)
+	}
+	if options.FormType != "" {
+		if err := writer.WriteField("type", options.FormType); err != nil {
+			t.Fatalf("write test upload multipart type field failed: %v", err)
+		}
 	}
 	if err := writer.Close(); err != nil {
 		t.Fatalf("close test upload multipart writer failed: %v", err)
@@ -1892,7 +2060,7 @@ func uploadTestResource(t *testing.T, server *Server, fileName string, data []by
 	if err != nil {
 		t.Fatalf("parse test upload presigned url failed: %v", err)
 	}
-	putReq := httptest.NewRequest(http.MethodPut, putURL.RequestURI(), bytes.NewReader(data))
+	putReq := httptest.NewRequest(http.MethodPut, putURL.RequestURI(), bytes.NewReader(options.Data))
 	putReq.Host = "127.0.0.1:8080"
 	putRecorder := httptest.NewRecorder()
 	server.Handler().ServeHTTP(putRecorder, putReq)

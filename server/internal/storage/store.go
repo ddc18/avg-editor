@@ -76,6 +76,32 @@ type UploadedResource struct {
 	SpineID      string // Spine 子文件场景透传的组 ID
 }
 
+// SpineBundle 表示一套 Spine 资源组的持久化内容。
+type SpineBundle struct {
+	ID     string   // Spine 组 ID
+	GameID string   // 所属作品 ID
+	Cover  string   // 封面资源 ID
+	Atlas  string   // atlas 资源 ID
+	JSON   string   // json 资源 ID
+	Pics   []string // png 图集资源 ID，保留前端顺序
+	Width  int      // 逻辑宽度，来自 json skeleton.width
+	Height int      // 逻辑高度，来自 json skeleton.height
+}
+
+// SpineBundleDetail 表示前端 querySpineApi 消费的 Spine 详情。
+type SpineBundleDetail struct {
+	Cover    string   `json:"cover"`    // 封面资源 ID
+	CoverURL string   `json:"coverUrl"` // 封面资源地址
+	Atlas    string   `json:"atlas"`    // atlas 资源 ID
+	AtlasURL string   `json:"atlasUrl"` // atlas 资源地址
+	JSON     string   `json:"json"`     // json 资源 ID
+	JSONURL  string   `json:"jsonUrl"`  // json 资源地址
+	Pics     []string `json:"pics"`     // png 图集资源 ID 数组
+	PicURLs  []string `json:"picUrls"`  // png 图集资源地址数组
+	Width    int      `json:"width"`    // Spine 逻辑宽度
+	Height   int      `json:"height"`   // Spine 逻辑高度
+}
+
 // Commodity 表示商品配置弹窗消费的一条商品记录。
 type Commodity struct {
 	ID           string `json:"id"`           // 商品 ID
@@ -124,5 +150,8 @@ type BootstrapStore interface {
 	DeleteResources(ctx context.Context, gameID string, resourceType int, ids []string) error
 	RenameResource(ctx context.Context, gameID string, resourceType int, id string, toName string) error
 	SaveUploadedResource(ctx context.Context, resource UploadedResource) error
+	CreateSpine(ctx context.Context, gameID string) (string, error)
+	SaveSpine(ctx context.Context, bundle SpineBundle) error
+	GetSpine(ctx context.Context, spineID string) (SpineBundleDetail, error)
 	ListCommodities(ctx context.Context, gameID string, productType int) ([]Commodity, error)
 }

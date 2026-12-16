@@ -21,8 +21,9 @@ type Store struct {
 	documents   map[string]map[string]string            // 按作品和文档类型索引的作品级文档
 	resources   map[string][]SeedResourceGroup          // 按作品索引的资源分组样本
 	lookup      map[string]SeedResourceInfo             // 按资源 ID 或 spineId 索引的资源详情
+	spines      map[string]storage.SpineBundle          // 按 Spine 组 ID 索引的组装结果
 	commodities map[string][]storage.Commodity          // 按作品索引的商品样本
-	nextNodeID  uint64                                  // 自增的剧情节点 ID 游标
+	nextNodeID  uint64                                  // 复用的内存 ID 游标，供节点和 Spine 测试生成唯一 ID
 }
 
 // Seed 打包测试时需要的最小样本。
@@ -35,6 +36,7 @@ type Seed struct {
 	Documents   map[string]map[string]string            // 作品级文档样本
 	Resources   map[string][]SeedResourceGroup          // 资源分组样本
 	Lookup      map[string]SeedResourceInfo             // 资源详情样本
+	Spines      map[string]storage.SpineBundle          // Spine 组装样本
 	Commodities map[string][]storage.Commodity          // 商品样本
 }
 
@@ -76,6 +78,7 @@ func NewStore(seed Seed) *Store {
 		documents:   seed.Documents,
 		resources:   seed.Resources,
 		lookup:      seed.Lookup,
+		spines:      seed.Spines,
 		commodities: seed.Commodities,
 		nextNodeID:  2000,
 	}
@@ -598,6 +601,25 @@ func (s *Store) DeleteResourceCatalog(ctx context.Context, gameID string, resour
 	if index < 0 {
 		return nil
 	}
+	if resourceType == 8 {
+		ids := make([]string, 0, len(s.resources[gameID][index].Children)) // 待级联删除的 Spine 组 ID
+		for _, item := range s.resources[gameID][index].Children {
+			if item.SpineID != "" {
+				ids = append(ids, item.SpineID)
+				continue
+			}
+			ids = append(ids, item.ID)
+		}
+		if err := s.DeleteResources(ctx, gameID, resourceType, ids); err != nil {
+			return err
+		}
+
+		index = s.findResourceGroupIndex(gameID, resourceType, strings.TrimSpace(name)) // 重新定位目录，删除空壳分组
+		if index >= 0 {
+			s.resources[gameID] = append(s.resources[gameID][:index], s.resources[gameID][index+1:]...)
+		}
+		return nil
+	}
 
 	for _, item := range s.resources[gameID][index].Children {
 		delete(s.lookup, item.ID)
@@ -672,6 +694,10 @@ func (s *Store) DeleteResources(ctx context.Context, gameID string, resourceType
 	if len(ids) == 0 {
 		return nil
 	}
+	if resourceType == 8 {
+		return s.deleteSpineResources(gameID, ids)
+	}
+
 	idSet := make(map[string]bool, len(ids)) // 待删除资源集合
 	for _, id := range ids {
 		idSet[strings.TrimSpace(id)] = true
@@ -794,6 +820,116 @@ func (s *Store) SaveUploadedResource(ctx context.Context, resource storage.Uploa
 	return nil
 }
 
+// CreateSpine 创建一个新的 Spine 组 ID，并预留空组结构供后续 edit 填充。
+func (s *Store) CreateSpine(ctx context.Context, gameID string) (string, error) {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return "", err
+	}
+	if s.spines == nil {
+		s.spines = map[string]storage.SpineBundle{} // 兜底初始化 Spine 组字典，兼容旧测试样本。
+	}
+
+	spineID := "spine-" + strconv.FormatUint(atomic.AddUint64(&s.nextNodeID, 1), 10) // 生成稳定可读的测试 Spine 组 ID
+	s.spines[spineID] = storage.SpineBundle{
+		ID:     spineID, // 新建的 Spine 组 ID
+		GameID: gameID,  // Spine 组所属作品
+	}
+	return spineID, nil
+}
+
+// SaveSpine 保存一组 Spine 资源映射，并同步维护 type=8 的组级资源。
+func (s *Store) SaveSpine(ctx context.Context, bundle storage.SpineBundle) error {
+	if _, err := s.GetGameInfo(ctx, bundle.GameID); err != nil {
+		return err
+	}
+	if s.spines == nil {
+		s.spines = map[string]storage.SpineBundle{} // 兜底初始化 Spine 组字典，兼容未显式 Seed 的场景。
+	}
+	if strings.TrimSpace(bundle.ID) == "" {
+		return fmt.Errorf("missing spine id")
+	}
+
+	bundle.ID = strings.TrimSpace(bundle.ID)        // 统一清洗 Spine 组 ID，避免查询键不一致
+	bundle.Cover = strings.TrimSpace(bundle.Cover)  // 封面资源 ID
+	bundle.Atlas = strings.TrimSpace(bundle.Atlas)  // atlas 资源 ID
+	bundle.JSON = strings.TrimSpace(bundle.JSON)    // json 资源 ID
+	bundle.Pics = normalizeResourceIDs(bundle.Pics) // 去空但保留前端传入顺序
+	coverInfo, ok := s.lookup[bundle.Cover]         // 封面资源详情决定素材窗口预览
+	if !ok {
+		return fmt.Errorf("spine cover %s not found", bundle.Cover)
+	}
+	if _, ok := s.lookup[bundle.Atlas]; !ok {
+		return fmt.Errorf("spine atlas %s not found", bundle.Atlas)
+	}
+	if _, ok := s.lookup[bundle.JSON]; !ok {
+		return fmt.Errorf("spine json %s not found", bundle.JSON)
+	}
+	for _, picID := range bundle.Pics {
+		if _, ok := s.lookup[picID]; !ok {
+			return fmt.Errorf("spine pic %s not found", picID)
+		}
+	}
+
+	s.spines[bundle.ID] = bundle
+	groupInfo := SeedResourceInfo{
+		ID:      bundle.ID,        // 组级资源直接复用 spineId，便于 move/rename/delete 统一按一个 ID 操作
+		Name:    coverInfo.Name,   // 素材窗口沿用封面文件名
+		URL:     coverInfo.URL,    // 组级预览直接展示封面图
+		Size:    coverInfo.Size,   // 封面文件大小
+		Time:    coverInfo.Time,   // 封面上传时间
+		Width:   coverInfo.Width,  // 封面宽度
+		Height:  coverInfo.Height, // 封面高度
+		SpineID: bundle.ID,        // 前端会优先消费 spineId 判断这是 Spine 组
+	}
+
+	s.lookup[bundle.ID] = groupInfo // getImageInfo 按 spineId 查询时应优先返回组级资源，而不是子文件。
+	s.upsertResourceGroupChild(bundle.GameID, 8, s.currentSpineCatalog(bundle.GameID, bundle.ID), groupInfo)
+	return nil
+}
+
+// GetSpine 返回前端 querySpineApi 直接消费的 Spine 详情对象。
+func (s *Store) GetSpine(_ context.Context, spineID string) (storage.SpineBundleDetail, error) {
+	bundle, ok := s.spines[strings.TrimSpace(spineID)]
+	if !ok {
+		return storage.SpineBundleDetail{}, fmt.Errorf("spine %s not found", spineID)
+	}
+
+	coverInfo, ok := s.lookup[bundle.Cover] // 封面资源详情
+	if !ok {
+		return storage.SpineBundleDetail{}, fmt.Errorf("spine cover %s not found", bundle.Cover)
+	}
+	atlasInfo, ok := s.lookup[bundle.Atlas] // atlas 资源详情
+	if !ok {
+		return storage.SpineBundleDetail{}, fmt.Errorf("spine atlas %s not found", bundle.Atlas)
+	}
+	jsonInfo, ok := s.lookup[bundle.JSON] // json 资源详情
+	if !ok {
+		return storage.SpineBundleDetail{}, fmt.Errorf("spine json %s not found", bundle.JSON)
+	}
+
+	picURLs := make([]string, 0, len(bundle.Pics)) // 与 pics 保持同序的图片 URL 列表
+	for _, picID := range bundle.Pics {
+		info, ok := s.lookup[picID] // 单张 png 图集资源
+		if !ok {
+			return storage.SpineBundleDetail{}, fmt.Errorf("spine pic %s not found", picID)
+		}
+		picURLs = append(picURLs, info.URL)
+	}
+
+	return storage.SpineBundleDetail{
+		Cover:    bundle.Cover,  // 封面资源 ID
+		CoverURL: coverInfo.URL, // 封面资源地址
+		Atlas:    bundle.Atlas,  // atlas 资源 ID
+		AtlasURL: atlasInfo.URL, // atlas 资源地址
+		JSON:     bundle.JSON,   // json 资源 ID
+		JSONURL:  jsonInfo.URL,  // json 资源地址
+		Pics:     append([]string(nil), bundle.Pics...),
+		PicURLs:  picURLs,
+		Width:    bundle.Width,  // json skeleton.width
+		Height:   bundle.Height, // json skeleton.height
+	}, nil
+}
+
 // findResourceGroupIndex 返回指定作品和类型下分组的下标。
 func (s *Store) findResourceGroupIndex(gameID string, resourceType int, label string) int {
 	for index, group := range s.resources[gameID] {
@@ -814,6 +950,131 @@ func containsResource(children []SeedResourceInfo, id string, spineID string) bo
 	}
 
 	return false
+}
+
+// currentSpineCatalog 返回指定 Spine 组当前所在目录；首次保存时默认落到 default。
+func (s *Store) currentSpineCatalog(gameID string, spineID string) string {
+	for _, group := range s.resources[gameID] {
+		if group.Type != 8 {
+			continue
+		}
+		for _, item := range group.Children {
+			if item.ID == spineID || item.SpineID == spineID {
+				return group.Label
+			}
+		}
+	}
+
+	return "default"
+}
+
+// upsertResourceGroupChild 把一条资源插入或更新到指定分组，并保留原有目录位置。
+func (s *Store) upsertResourceGroupChild(gameID string, resourceType int, catalogName string, info SeedResourceInfo) {
+	if catalogName == "" {
+		catalogName = "default" // 首次保存 Spine 组时默认进入 default 目录。
+	}
+
+	groupIndex := s.findResourceGroupIndex(gameID, resourceType, catalogName) // 目标目录下标
+	if groupIndex < 0 {
+		s.resources[gameID] = append(s.resources[gameID], SeedResourceGroup{
+			Type:     resourceType,         // 目标资源类型
+			Label:    catalogName,          // 目标目录名
+			Children: []SeedResourceInfo{}, // 新目录初始化为空列表
+		})
+		groupIndex = len(s.resources[gameID]) - 1
+	}
+
+	for currentIndex := range s.resources[gameID] {
+		group := &s.resources[gameID][currentIndex]
+		if group.Type != resourceType {
+			continue
+		}
+
+		filtered := make([]SeedResourceInfo, 0, len(group.Children)) // 移除旧组级资源后的保留列表
+		for _, item := range group.Children {
+			if item.ID == info.ID || (info.SpineID != "" && item.SpineID == info.SpineID) {
+				continue
+			}
+			filtered = append(filtered, item)
+		}
+		group.Children = filtered
+	}
+
+	s.resources[gameID][groupIndex].Children = append(s.resources[gameID][groupIndex].Children, info)
+}
+
+// deleteSpineResources 级联删除 Spine 组级资源、组装记录与关联子文件。
+func (s *Store) deleteSpineResources(gameID string, ids []string) error {
+	spineBundles := make(map[string]storage.SpineBundle) // 本次命中的 Spine 组装记录
+	removeIDs := make(map[string]bool)                   // 需要删除的资源 ID 集合
+	for _, rawID := range ids {
+		id := strings.TrimSpace(rawID)
+		if id == "" {
+			continue
+		}
+
+		spineID := id // 优先把请求值视为 spineId
+		if item, ok := s.lookup[id]; ok && item.SpineID != "" {
+			spineID = item.SpineID // 兼容前端误传组级资源 id 或 spineId 两种形式。
+		}
+
+		bundle, ok := s.spines[spineID]
+		if !ok {
+			continue
+		}
+
+		spineBundles[spineID] = bundle
+		removeIDs[spineID] = true
+		if bundle.Cover != "" {
+			removeIDs[bundle.Cover] = true
+		}
+		if bundle.Atlas != "" {
+			removeIDs[bundle.Atlas] = true
+		}
+		if bundle.JSON != "" {
+			removeIDs[bundle.JSON] = true
+		}
+		for _, picID := range bundle.Pics {
+			removeIDs[picID] = true
+		}
+	}
+
+	for spineID := range spineBundles {
+		delete(s.spines, spineID)
+		delete(s.lookup, spineID)
+	}
+
+	for groupIndex := range s.resources[gameID] {
+		group := &s.resources[gameID][groupIndex]
+		kept := make([]SeedResourceInfo, 0, len(group.Children)) // 删除后的剩余资源列表
+		for _, item := range group.Children {
+			if removeIDs[item.ID] || (item.SpineID != "" && removeIDs[item.SpineID]) {
+				delete(s.lookup, item.ID)
+				if item.SpineID != "" {
+					delete(s.lookup, item.SpineID)
+				}
+				continue
+			}
+			kept = append(kept, item)
+		}
+		group.Children = kept
+	}
+
+	return nil
+}
+
+// normalizeResourceIDs 清洗资源 ID 列表，同时保留原始顺序。
+func normalizeResourceIDs(ids []string) []string {
+	result := make([]string, 0, len(ids)) // 去空后的资源 ID 列表
+	for _, rawID := range ids {
+		id := strings.TrimSpace(rawID)
+		if id == "" {
+			continue
+		}
+		result = append(result, id)
+	}
+
+	return result
 }
 
 // ListCommodities 返回指定作品下的商品列表。

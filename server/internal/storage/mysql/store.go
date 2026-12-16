@@ -754,35 +754,35 @@ func (s *Store) ListResourcesByIDs(ctx context.Context, gameID string, ids []str
 	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
 		return nil, err
 	}
-	if len(ids) == 0 {
+	normalizedIDs := normalizeIDs(ids) // 先去空去重，避免重复查询同一条资源
+	if len(normalizedIDs) == 0 {
 		return []storage.ResourceInfo{}, nil
 	}
 
-	args := make([]any, 0, 1+len(ids)*2) // 查询参数
-	args = append(args, gameID)
-	queryBuilder := strings.Builder{} // 动态拼接支持 id 或 spine_id 的查询
-	queryBuilder.WriteString(`
+	directArgs := make([]any, 0, 1+len(normalizedIDs)) // 先按 resource_id 精确命中
+	directArgs = append(directArgs, gameID)
+	directQuery := strings.Builder{}
+	directQuery.WriteString(`
 SELECT resource_id, name, url, size, uploaded_at, width, height, spine_id
 FROM editor_resources
-WHERE game_external_id = ? AND (
+WHERE game_external_id = ? AND resource_id IN (
 `)
-	for index, id := range ids {
+	for index, id := range normalizedIDs {
 		if index > 0 {
-			queryBuilder.WriteString(" OR ")
+			directQuery.WriteString(",")
 		}
-		queryBuilder.WriteString("resource_id = ? OR spine_id = ?")
-		args = append(args, id, id)
+		directQuery.WriteString("?")
+		directArgs = append(directArgs, id)
 	}
-	queryBuilder.WriteString(")\nORDER BY id ASC")
+	directQuery.WriteString(")\nORDER BY id ASC")
 
-	rows, err := s.db.QueryContext(ctx, queryBuilder.String(), args...)
+	rows, err := s.db.QueryContext(ctx, directQuery.String(), directArgs...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	result := make([]storage.ResourceInfo, 0, len(ids)) // 资源详情列表
-	seen := make(map[string]bool)                       // 去重后的资源键
+	directMap := make(map[string]storage.ResourceInfo, len(normalizedIDs)) // 按 resource_id 索引的精确命中结果
 	for rows.Next() {
 		var item storage.ResourceInfo // 当前资源
 		var uploadedAt int64          // 上传时间戳
@@ -790,16 +790,73 @@ WHERE game_external_id = ? AND (
 			return nil, err
 		}
 		item.Time = uploadedAt
-
-		key := item.ID + "|" + item.SpineID // 同一条资源只保留一次
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		result = append(result, item)
+		directMap[item.ID] = item
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+
+	result := make([]storage.ResourceInfo, 0, len(normalizedIDs)) // 按前端请求顺序返回资源详情
+	missing := make([]string, 0, len(normalizedIDs))              // 未命中 resource_id 的请求 ID
+	for _, id := range normalizedIDs {
+		if item, ok := directMap[id]; ok {
+			result = append(result, item)
+			continue
+		}
+		missing = append(missing, id)
+	}
+	if len(missing) == 0 {
+		return result, nil
+	}
+
+	fallbackArgs := make([]any, 0, 1+len(missing)) // 再按 spine_id 回退，只补未命中的请求
+	fallbackArgs = append(fallbackArgs, gameID)
+	fallbackQuery := strings.Builder{}
+	fallbackQuery.WriteString(`
+SELECT resource_id, name, url, size, uploaded_at, width, height, spine_id, resource_type
+FROM editor_resources
+WHERE game_external_id = ? AND spine_id IN (
+`)
+	for index, id := range missing {
+		if index > 0 {
+			fallbackQuery.WriteString(",")
+		}
+		fallbackQuery.WriteString("?")
+		fallbackArgs = append(fallbackArgs, id)
+	}
+	fallbackQuery.WriteString(`
+)
+ORDER BY (resource_type = 8) DESC, id ASC
+`)
+
+	fallbackRows, err := s.db.QueryContext(ctx, fallbackQuery.String(), fallbackArgs...)
+	if err != nil {
+		return nil, err
+	}
+	defer fallbackRows.Close()
+
+	fallbackMap := make(map[string]storage.ResourceInfo, len(missing)) // 只保留每个 spine_id 的首条最佳记录
+	for fallbackRows.Next() {
+		var item storage.ResourceInfo // 当前按 spine_id 回退命中的资源
+		var uploadedAt int64          // 上传时间戳
+		var resourceType int          // 用于优先挑选 type=8 的组级资源
+		if err := fallbackRows.Scan(&item.ID, &item.Name, &item.URL, &item.Size, &uploadedAt, &item.Width, &item.Height, &item.SpineID, &resourceType); err != nil {
+			return nil, err
+		}
+		item.Time = uploadedAt
+		if _, exists := fallbackMap[item.SpineID]; exists {
+			continue
+		}
+		fallbackMap[item.SpineID] = item
+	}
+	if err := fallbackRows.Err(); err != nil {
+		return nil, err
+	}
+
+	for _, id := range missing {
+		if item, ok := fallbackMap[id]; ok {
+			result = append(result, item)
+		}
 	}
 
 	return result, nil
@@ -885,6 +942,22 @@ func (s *Store) DeleteResourceCatalog(ctx context.Context, gameID string, resour
 	if name == "" {
 		return nil
 	}
+	if resourceType == 8 {
+		spineIDs, err := s.listCatalogSpineIDs(ctx, gameID, name)
+		if err != nil {
+			return err
+		}
+		if err := s.deleteSpineResources(ctx, gameID, spineIDs); err != nil {
+			return err
+		}
+
+		const deleteCatalogQuery = `
+DELETE FROM editor_resource_catalogs
+WHERE game_external_id = ? AND resource_type = ? AND catalog_name = ?
+`
+		_, err = s.db.ExecContext(ctx, deleteCatalogQuery, gameID, resourceType, name)
+		return err
+	}
 
 	const deleteResourceQuery = `
 DELETE FROM editor_resources
@@ -942,6 +1015,9 @@ func (s *Store) DeleteResources(ctx context.Context, gameID string, resourceType
 	normalizedIDs := normalizeIDs(ids) // 逗号分隔资源 ID 或 spineId
 	if len(normalizedIDs) == 0 {
 		return nil
+	}
+	if resourceType == 8 {
+		return s.deleteSpineResources(ctx, gameID, normalizedIDs)
 	}
 
 	query, args := buildResourceIDFilterQuery(
@@ -1048,6 +1124,209 @@ ON DUPLICATE KEY UPDATE
 	return err
 }
 
+// CreateSpine 创建一个新的 Spine 组 ID，供前端后续上传子文件和保存组装结果。
+func (s *Store) CreateSpine(ctx context.Context, gameID string) (string, error) {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return "", err
+	}
+
+	return newNodeID()
+}
+
+// SaveSpine 保存一组 Spine 资源关系，并同步维护一条 type=8 组级资源。
+func (s *Store) SaveSpine(ctx context.Context, bundle storage.SpineBundle) error {
+	if _, err := s.GetGameInfo(ctx, bundle.GameID); err != nil {
+		return err
+	}
+
+	bundle.ID = strings.TrimSpace(bundle.ID)       // Spine 组 ID
+	bundle.Cover = strings.TrimSpace(bundle.Cover) // 封面资源 ID
+	bundle.Atlas = strings.TrimSpace(bundle.Atlas) // atlas 资源 ID
+	bundle.JSON = strings.TrimSpace(bundle.JSON)   // json 资源 ID
+	bundle.Pics = normalizeIDs(bundle.Pics)        // 清理空 pic ID，但保留前端顺序
+	if bundle.ID == "" || bundle.Cover == "" || bundle.Atlas == "" || bundle.JSON == "" {
+		return fmt.Errorf("invalid spine bundle")
+	}
+
+	coverInfo, err := s.getResourceByExactID(ctx, bundle.GameID, bundle.Cover) // 组级资源预览沿用封面图
+	if err != nil {
+		return err
+	}
+	if _, err := s.getResourceByExactID(ctx, bundle.GameID, bundle.Atlas); err != nil {
+		return err
+	}
+	if _, err := s.getResourceByExactID(ctx, bundle.GameID, bundle.JSON); err != nil {
+		return err
+	}
+	for _, picID := range bundle.Pics {
+		if _, err := s.getResourceByExactID(ctx, bundle.GameID, picID); err != nil {
+			return err
+		}
+	}
+
+	picsJSON, err := json.Marshal(bundle.Pics) // MySQL 中保留数组顺序，供 querySpineApi 原样返回
+	if err != nil {
+		return err
+	}
+
+	const spineQuery = `
+INSERT INTO editor_spines (
+	spine_id,
+	game_external_id,
+	cover_resource_id,
+	atlas_resource_id,
+	json_resource_id,
+	pics_json,
+	width,
+	height
+)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+ON DUPLICATE KEY UPDATE
+	cover_resource_id = VALUES(cover_resource_id),
+	atlas_resource_id = VALUES(atlas_resource_id),
+	json_resource_id = VALUES(json_resource_id),
+	pics_json = VALUES(pics_json),
+	width = VALUES(width),
+	height = VALUES(height)
+`
+	if _, err := s.db.ExecContext(
+		ctx,
+		spineQuery,
+		bundle.ID,
+		bundle.GameID,
+		bundle.Cover,
+		bundle.Atlas,
+		bundle.JSON,
+		string(picsJSON),
+		bundle.Width,
+		bundle.Height,
+	); err != nil {
+		return err
+	}
+
+	catalogName, err := s.currentSpineCatalog(ctx, bundle.GameID, bundle.ID) // 编辑已存在组时保留当前目录
+	if err != nil {
+		return err
+	}
+	if err := s.CreateResourceCatalogs(ctx, bundle.GameID, 8, []string{catalogName}); err != nil {
+		return err
+	}
+
+	const groupResourceQuery = `
+INSERT INTO editor_resources (
+	resource_id,
+	game_external_id,
+	resource_type,
+	catalog_name,
+	catalog_sort_order,
+	resource_sort_order,
+	name,
+	url,
+	size,
+	uploaded_at,
+	width,
+	height,
+	spine_id
+)
+VALUES (?, ?, 8, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?)
+ON DUPLICATE KEY UPDATE
+	catalog_name = VALUES(catalog_name),
+	name = VALUES(name),
+	url = VALUES(url),
+	size = VALUES(size),
+	uploaded_at = VALUES(uploaded_at),
+	width = VALUES(width),
+	height = VALUES(height),
+	spine_id = VALUES(spine_id)
+`
+	_, err = s.db.ExecContext(
+		ctx,
+		groupResourceQuery,
+		bundle.ID,
+		bundle.GameID,
+		catalogName,
+		coverInfo.Name,
+		coverInfo.URL,
+		coverInfo.Size,
+		coverInfo.Time,
+		coverInfo.Width,
+		coverInfo.Height,
+		bundle.ID,
+	)
+	return err
+}
+
+// GetSpine 返回前端 querySpineApi 所需的 Spine 详情。
+func (s *Store) GetSpine(ctx context.Context, spineID string) (storage.SpineBundleDetail, error) {
+	const query = `
+SELECT game_external_id, cover_resource_id, atlas_resource_id, json_resource_id, pics_json, width, height
+FROM editor_spines
+WHERE spine_id = ?
+LIMIT 1
+`
+
+	spineID = strings.TrimSpace(spineID) // 统一清洗 query 参数中的 Spine 组 ID
+	if spineID == "" {
+		return storage.SpineBundleDetail{}, fmt.Errorf("missing spine id")
+	}
+
+	var gameID string   // Spine 组所属作品 ID
+	var coverID string  // 封面资源 ID
+	var atlasID string  // atlas 资源 ID
+	var jsonID string   // json 资源 ID
+	var picsJSON string // 按顺序保存的 png 图集资源 ID 数组
+	var width int       // json skeleton.width
+	var height int      // json skeleton.height
+	if err := s.db.QueryRowContext(ctx, query, spineID).Scan(&gameID, &coverID, &atlasID, &jsonID, &picsJSON, &width, &height); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return storage.SpineBundleDetail{}, fmt.Errorf("spine %s not found", spineID)
+		}
+		return storage.SpineBundleDetail{}, err
+	}
+
+	pics := make([]string, 0) // 按前端上传顺序保存的 png 图集资源 ID
+	if strings.TrimSpace(picsJSON) != "" {
+		if err := json.Unmarshal([]byte(picsJSON), &pics); err != nil {
+			return storage.SpineBundleDetail{}, err
+		}
+	}
+
+	coverInfo, err := s.getResourceByExactID(ctx, gameID, coverID) // 封面资源
+	if err != nil {
+		return storage.SpineBundleDetail{}, err
+	}
+	atlasInfo, err := s.getResourceByExactID(ctx, gameID, atlasID) // atlas 资源
+	if err != nil {
+		return storage.SpineBundleDetail{}, err
+	}
+	jsonInfo, err := s.getResourceByExactID(ctx, gameID, jsonID) // json 资源
+	if err != nil {
+		return storage.SpineBundleDetail{}, err
+	}
+
+	picURLs := make([]string, 0, len(pics)) // 与 pics 一一对应的 png URL 列表
+	for _, picID := range pics {
+		info, err := s.getResourceByExactID(ctx, gameID, picID)
+		if err != nil {
+			return storage.SpineBundleDetail{}, err
+		}
+		picURLs = append(picURLs, info.URL)
+	}
+
+	return storage.SpineBundleDetail{
+		Cover:    coverID,       // 封面资源 ID
+		CoverURL: coverInfo.URL, // 封面资源地址
+		Atlas:    atlasID,       // atlas 资源 ID
+		AtlasURL: atlasInfo.URL, // atlas 资源地址
+		JSON:     jsonID,        // json 资源 ID
+		JSONURL:  jsonInfo.URL,  // json 资源地址
+		Pics:     pics,          // png 图集资源 ID 列表
+		PicURLs:  picURLs,       // png 图集资源地址列表
+		Width:    width,         // 逻辑宽度
+		Height:   height,        // 逻辑高度
+	}, nil
+}
+
 // normalizeCatalogNames 清洗分组名并保持前端传入顺序。
 func normalizeCatalogNames(names []string) []string {
 	result := make([]string, 0, len(names)) // 归一化后的分组名列表
@@ -1117,6 +1396,215 @@ func buildResourceIDFilterQuery(prefix string, suffix string, gameID string, res
 	queryBuilder.WriteString(suffix)
 
 	return queryBuilder.String(), args
+}
+
+// currentSpineCatalog 返回指定 Spine 组当前所在目录；若还没有组级资源则默认落到 default。
+func (s *Store) currentSpineCatalog(ctx context.Context, gameID string, spineID string) (string, error) {
+	const query = `
+SELECT catalog_name
+FROM editor_resources
+WHERE game_external_id = ? AND resource_type = 8 AND resource_id = ?
+LIMIT 1
+`
+
+	var catalogName string // 当前 Spine 组所在目录
+	if err := s.db.QueryRowContext(ctx, query, gameID, spineID).Scan(&catalogName); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "default", nil
+		}
+		return "", err
+	}
+
+	return catalogName, nil
+}
+
+// listCatalogSpineIDs 返回指定目录下全部 Spine 组 ID。
+func (s *Store) listCatalogSpineIDs(ctx context.Context, gameID string, catalogName string) ([]string, error) {
+	const query = `
+SELECT resource_id
+FROM editor_resources
+WHERE game_external_id = ? AND resource_type = 8 AND catalog_name = ?
+ORDER BY id ASC
+`
+
+	rows, err := s.db.QueryContext(ctx, query, gameID, catalogName)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	result := make([]string, 0) // 指定目录下的 Spine 组 ID 列表
+	for rows.Next() {
+		var spineID string // 当前 Spine 组 ID
+		if err := rows.Scan(&spineID); err != nil {
+			return nil, err
+		}
+		result = append(result, spineID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return result, nil
+}
+
+// deleteSpineResources 级联删除 Spine 组装记录、组级资源和关联子文件。
+func (s *Store) deleteSpineResources(ctx context.Context, gameID string, spineIDs []string) error {
+	normalizedSpineIDs := normalizeIDs(spineIDs) // 统一清洗待删除的 Spine 组 ID
+	if len(normalizedSpineIDs) == 0 {
+		return nil
+	}
+
+	args := make([]any, 0, 1+len(normalizedSpineIDs)) // 读取 Spine 组装记录的查询参数
+	args = append(args, gameID)
+	queryBuilder := strings.Builder{}
+	queryBuilder.WriteString(`
+SELECT spine_id, cover_resource_id, atlas_resource_id, json_resource_id, pics_json
+FROM editor_spines
+WHERE game_external_id = ? AND spine_id IN (
+`)
+	for index, spineID := range normalizedSpineIDs {
+		if index > 0 {
+			queryBuilder.WriteString(",")
+		}
+		queryBuilder.WriteString("?")
+		args = append(args, spineID)
+	}
+	queryBuilder.WriteString(")")
+
+	rows, err := s.db.QueryContext(ctx, queryBuilder.String(), args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	removeIDs := make(map[string]bool, len(normalizedSpineIDs)*4) // 需要删除的全部资源 ID
+	actualSpineIDs := make([]string, 0, len(normalizedSpineIDs))  // 实际存在的 Spine 组 ID
+	for rows.Next() {
+		var spineID string  // 当前 Spine 组 ID
+		var coverID string  // 封面资源 ID
+		var atlasID string  // atlas 资源 ID
+		var jsonID string   // json 资源 ID
+		var picsJSON string // png 图集资源 ID JSON 数组
+		if err := rows.Scan(&spineID, &coverID, &atlasID, &jsonID, &picsJSON); err != nil {
+			return err
+		}
+
+		removeIDs[spineID] = true
+		if coverID != "" {
+			removeIDs[coverID] = true
+		}
+		if atlasID != "" {
+			removeIDs[atlasID] = true
+		}
+		if jsonID != "" {
+			removeIDs[jsonID] = true
+		}
+
+		pics := make([]string, 0) // 当前 Spine 组关联的 png 图集资源 ID
+		if strings.TrimSpace(picsJSON) != "" {
+			if err := json.Unmarshal([]byte(picsJSON), &pics); err != nil {
+				return err
+			}
+		}
+		for _, picID := range pics {
+			removeIDs[picID] = true
+		}
+		actualSpineIDs = append(actualSpineIDs, spineID)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(actualSpineIDs) == 0 {
+		return nil
+	}
+
+	deleteSpineArgs := make([]any, 0, 1+len(actualSpineIDs)) // 删除 editor_spines 的参数
+	deleteSpineArgs = append(deleteSpineArgs, gameID)
+	deleteSpineQuery := strings.Builder{}
+	deleteSpineQuery.WriteString(`
+DELETE FROM editor_spines
+WHERE game_external_id = ? AND spine_id IN (
+`)
+	for index, spineID := range actualSpineIDs {
+		if index > 0 {
+			deleteSpineQuery.WriteString(",")
+		}
+		deleteSpineQuery.WriteString("?")
+		deleteSpineArgs = append(deleteSpineArgs, spineID)
+	}
+	deleteSpineQuery.WriteString(")")
+	if _, err := s.db.ExecContext(ctx, deleteSpineQuery.String(), deleteSpineArgs...); err != nil {
+		return err
+	}
+
+	resourceIDs := make([]string, 0, len(removeIDs)) // 需要从资源表删除的精确 resource_id 列表
+	for resourceID := range removeIDs {
+		resourceIDs = append(resourceIDs, resourceID)
+	}
+
+	deleteResourceArgs := make([]any, 0, 1+len(resourceIDs)+len(actualSpineIDs)) // 删除 editor_resources 的参数
+	deleteResourceArgs = append(deleteResourceArgs, gameID)
+	deleteResourceQuery := strings.Builder{}
+	deleteResourceQuery.WriteString(`
+DELETE FROM editor_resources
+WHERE game_external_id = ? AND (
+	resource_id IN (
+`)
+	for index, resourceID := range resourceIDs {
+		if index > 0 {
+			deleteResourceQuery.WriteString(",")
+		}
+		deleteResourceQuery.WriteString("?")
+		deleteResourceArgs = append(deleteResourceArgs, resourceID)
+	}
+	deleteResourceQuery.WriteString(`
+	)
+	OR spine_id IN (
+`)
+	for index, spineID := range actualSpineIDs {
+		if index > 0 {
+			deleteResourceQuery.WriteString(",")
+		}
+		deleteResourceQuery.WriteString("?")
+		deleteResourceArgs = append(deleteResourceArgs, spineID)
+	}
+	deleteResourceQuery.WriteString(`
+	)
+)
+`)
+	_, err = s.db.ExecContext(ctx, deleteResourceQuery.String(), deleteResourceArgs...)
+	return err
+}
+
+// getResourceByExactID 按 resource_id 精确读取一条资源详情。
+func (s *Store) getResourceByExactID(ctx context.Context, gameID string, resourceID string) (storage.ResourceInfo, error) {
+	const query = `
+SELECT resource_id, name, url, size, uploaded_at, width, height, spine_id
+FROM editor_resources
+WHERE game_external_id = ? AND resource_id = ?
+LIMIT 1
+`
+
+	var item storage.ResourceInfo // 当前命中的资源详情
+	var uploadedAt int64          // 上传时间戳
+	if err := s.db.QueryRowContext(ctx, query, gameID, resourceID).Scan(
+		&item.ID,
+		&item.Name,
+		&item.URL,
+		&item.Size,
+		&uploadedAt,
+		&item.Width,
+		&item.Height,
+		&item.SpineID,
+	); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return storage.ResourceInfo{}, fmt.Errorf("resource %s not found", resourceID)
+		}
+		return storage.ResourceInfo{}, err
+	}
+	item.Time = uploadedAt
+	return item, nil
 }
 
 // ListCommodities 返回指定作品下的商品列表。
