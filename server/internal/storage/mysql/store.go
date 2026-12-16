@@ -674,6 +674,410 @@ func (s *Store) DeleteFavorItem(ctx context.Context, gameID string, name string)
 	return s.SaveGameDocument(ctx, gameID, storage.DocumentKindFavor, string(payload))
 }
 
+// ListVariableGroups 返回指定作品和类型下的变量分组列表。
+func (s *Store) ListVariableGroups(ctx context.Context, gameID string, variableType int) ([]storage.VariableGroup, error) {
+	if variableType == storage.VariableTypeSystem {
+		return storage.SystemVariableGroups(), nil // 系统变量当前按只读内置列表返回
+	}
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return nil, err
+	}
+	if err := s.ensureDefaultVariableCatalog(ctx, gameID, variableType); err != nil {
+		return nil, err
+	}
+
+	const catalogQuery = `
+SELECT catalog_id, name
+FROM editor_variable_catalogs
+WHERE game_external_id = ? AND variable_type = ?
+ORDER BY sort_order ASC, id ASC
+`
+
+	rows, err := s.db.QueryContext(ctx, catalogQuery, gameID, variableType)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	groupMap := make(map[string]*storage.VariableGroup) // 按分组 ID 聚合变量
+	order := make([]string, 0)                          // 记录分组顺序
+	for rows.Next() {
+		var catalogID string // 当前分组 ID
+		var name string      // 当前分组名称
+		if err := rows.Scan(&catalogID, &name); err != nil {
+			return nil, err
+		}
+		groupMap[catalogID] = &storage.VariableGroup{
+			ID:       catalogID,
+			Label:    name,
+			Children: []storage.Variable{},
+		}
+		order = append(order, catalogID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	const variableQuery = `
+SELECT variable_id, catalog_id, var_key, number_value, rand_max, rand_min, string_value, comment, value_type, flag
+FROM editor_variables
+WHERE game_external_id = ? AND variable_type = ?
+ORDER BY sort_order ASC, id ASC
+`
+
+	varRows, err := s.db.QueryContext(ctx, variableQuery, gameID, variableType)
+	if err != nil {
+		return nil, err
+	}
+	defer varRows.Close()
+
+	for varRows.Next() {
+		var item storage.Variable // 当前变量记录
+		if err := varRows.Scan(
+			&item.ID,
+			&item.CatalogID,
+			&item.Key,
+			&item.NumberValue,
+			&item.RandMax,
+			&item.RandMin,
+			&item.StringValue,
+			&item.Comment,
+			&item.ValueType,
+			&item.Flag,
+		); err != nil {
+			return nil, err
+		}
+
+		group, ok := groupMap[item.CatalogID]
+		if !ok {
+			continue // 避免脏数据导致读取失败，后续验收再补清理策略
+		}
+		group.Children = append(group.Children, item)
+	}
+	if err := varRows.Err(); err != nil {
+		return nil, err
+	}
+
+	result := make([]storage.VariableGroup, 0, len(order)) // 按目录顺序输出变量分组
+	for _, catalogID := range order {
+		result = append(result, *groupMap[catalogID])
+	}
+
+	return result, nil
+}
+
+// CreateVariableCatalog 创建一个变量分组；同名分组按幂等处理。
+func (s *Store) CreateVariableCatalog(ctx context.Context, gameID string, variableType int, name string) error {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return err
+	}
+
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return fmt.Errorf("missing variable catalog name")
+	}
+
+	catalogID, err := newNodeID()
+	if err != nil {
+		return err
+	}
+	nextSort, err := s.nextVariableCatalogSortOrder(ctx, gameID, variableType)
+	if err != nil {
+		return err
+	}
+
+	const query = `
+INSERT INTO editor_variable_catalogs (
+	catalog_id,
+	game_external_id,
+	variable_type,
+	name,
+	sort_order
+)
+VALUES (?, ?, ?, ?, ?)
+ON DUPLICATE KEY UPDATE name = VALUES(name)
+`
+
+	_, err = s.db.ExecContext(ctx, query, catalogID, gameID, variableType, name, nextSort)
+	return err
+}
+
+// RenameVariableCatalog 重命名指定变量分组。
+func (s *Store) RenameVariableCatalog(ctx context.Context, catalogID string, name string) error {
+	catalogID = strings.TrimSpace(catalogID)
+	name = strings.TrimSpace(name)
+	if catalogID == "" || name == "" {
+		return fmt.Errorf("missing variable catalog fields")
+	}
+
+	var currentName string // 当前分组名称
+	if err := s.db.QueryRowContext(ctx, `
+SELECT name
+FROM editor_variable_catalogs
+WHERE catalog_id = ?
+LIMIT 1
+`, catalogID).Scan(&currentName); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("variable catalog %s not found", catalogID)
+		}
+		return err
+	}
+	if currentName == "default" {
+		return nil // 默认分组不开放改名，保持前端现状
+	}
+
+	const query = `
+UPDATE editor_variable_catalogs
+SET name = ?
+WHERE catalog_id = ?
+`
+
+	_, err := s.db.ExecContext(ctx, query, name, catalogID)
+	return err
+}
+
+// DeleteVariableCatalog 删除指定变量分组及其内部变量。
+func (s *Store) DeleteVariableCatalog(ctx context.Context, catalogID string) error {
+	catalogID = strings.TrimSpace(catalogID)
+	if catalogID == "" {
+		return fmt.Errorf("missing variable catalog id")
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var currentName string // 当前分组名称
+	if err := tx.QueryRowContext(ctx, `
+SELECT name
+FROM editor_variable_catalogs
+WHERE catalog_id = ?
+LIMIT 1
+`, catalogID).Scan(&currentName); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("variable catalog %s not found", catalogID)
+		}
+		return err
+	}
+	if currentName == "default" {
+		return nil // 默认分组不开放删除，保持前端现状
+	}
+
+	if _, err := tx.ExecContext(ctx, `
+DELETE FROM editor_variables
+WHERE catalog_id = ?
+`, catalogID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+DELETE FROM editor_variable_catalogs
+WHERE catalog_id = ?
+`, catalogID); err != nil {
+		return err
+	}
+
+	return tx.Commit()
+}
+
+// CreateVariable 创建一条变量记录。
+func (s *Store) CreateVariable(ctx context.Context, gameID string, variableType int, item storage.Variable) (string, error) {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return "", err
+	}
+
+	item.CatalogID = strings.TrimSpace(item.CatalogID)
+	if item.CatalogID == "" || strings.TrimSpace(item.Key) == "" {
+		return "", fmt.Errorf("missing variable fields")
+	}
+
+	targetCatalog, err := s.getVariableCatalog(ctx, item.CatalogID)
+	if err != nil {
+		return "", err
+	}
+	if targetCatalog.GameID != gameID || targetCatalog.VariableType != variableType {
+		return "", fmt.Errorf("variable catalog %s does not belong to game %s type %d", item.CatalogID, gameID, variableType)
+	}
+
+	variableID, err := newNodeID()
+	if err != nil {
+		return "", err
+	}
+	nextSort, err := s.nextVariableSortOrder(ctx, item.CatalogID)
+	if err != nil {
+		return "", err
+	}
+
+	const query = `
+INSERT INTO editor_variables (
+	variable_id,
+	game_external_id,
+	variable_type,
+	catalog_id,
+	var_key,
+	number_value,
+	rand_max,
+	rand_min,
+	string_value,
+	comment,
+	value_type,
+	flag,
+	sort_order
+)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+`
+
+	_, err = s.db.ExecContext(
+		ctx,
+		query,
+		variableID,
+		gameID,
+		variableType,
+		item.CatalogID,
+		strings.TrimSpace(item.Key),
+		item.NumberValue,
+		item.RandMax,
+		item.RandMin,
+		item.StringValue,
+		item.Comment,
+		item.ValueType,
+		item.Flag,
+		nextSort,
+	)
+	if err != nil {
+		return "", err
+	}
+
+	return variableID, nil
+}
+
+// UpdateVariable 更新变量内容，并按 toCatalogId 决定是否同步换组。
+func (s *Store) UpdateVariable(ctx context.Context, item storage.Variable, toCatalogID string) error {
+	item.ID = strings.TrimSpace(item.ID)
+	if item.ID == "" || strings.TrimSpace(item.Key) == "" {
+		return fmt.Errorf("missing variable fields")
+	}
+
+	targetCatalogID := strings.TrimSpace(toCatalogID)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	sourceInfo, err := s.getVariableRecordTx(ctx, tx, item.ID)
+	if err != nil {
+		return err
+	}
+	if targetCatalogID == "" {
+		targetCatalogID = sourceInfo.CatalogID
+	}
+
+	targetCatalog, err := s.getVariableCatalogTx(ctx, tx, targetCatalogID)
+	if err != nil {
+		return err
+	}
+	if targetCatalog.GameID != sourceInfo.GameID || targetCatalog.VariableType != sourceInfo.VariableType {
+		return fmt.Errorf("target variable catalog %s does not belong to source variable", targetCatalogID)
+	}
+
+	sortOrder := sourceInfo.SortOrder // 同组编辑时保留原排序
+	if targetCatalogID != sourceInfo.CatalogID {
+		sortOrder, err = s.nextVariableSortOrderTx(ctx, tx, targetCatalogID)
+		if err != nil {
+			return err
+		}
+	}
+
+	const query = `
+UPDATE editor_variables
+SET catalog_id = ?, var_key = ?, number_value = ?, rand_max = ?, rand_min = ?, string_value = ?, comment = ?, value_type = ?, flag = ?, sort_order = ?
+WHERE variable_id = ?
+`
+
+	if _, err := tx.ExecContext(
+		ctx,
+		query,
+		targetCatalogID,
+		strings.TrimSpace(item.Key),
+		item.NumberValue,
+		item.RandMax,
+		item.RandMin,
+		item.StringValue,
+		item.Comment,
+		item.ValueType,
+		item.Flag,
+		sortOrder,
+		item.ID,
+	); err != nil {
+		return err
+	}
+
+	return tx.Commit()
+}
+
+// MoveVariable 把一条变量移动到新的分组。
+func (s *Store) MoveVariable(ctx context.Context, variableID string, toCatalogID string) error {
+	variableID = strings.TrimSpace(variableID)
+	toCatalogID = strings.TrimSpace(toCatalogID)
+	if variableID == "" || toCatalogID == "" {
+		return fmt.Errorf("missing variable move fields")
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	sourceInfo, err := s.getVariableRecordTx(ctx, tx, variableID)
+	if err != nil {
+		return err
+	}
+	targetCatalog, err := s.getVariableCatalogTx(ctx, tx, toCatalogID)
+	if err != nil {
+		return err
+	}
+	if targetCatalog.GameID != sourceInfo.GameID || targetCatalog.VariableType != sourceInfo.VariableType {
+		return fmt.Errorf("target variable catalog %s does not belong to source variable", toCatalogID)
+	}
+	if toCatalogID == sourceInfo.CatalogID {
+		return nil
+	}
+
+	nextSort, err := s.nextVariableSortOrderTx(ctx, tx, toCatalogID)
+	if err != nil {
+		return err
+	}
+
+	if _, err := tx.ExecContext(ctx, `
+UPDATE editor_variables
+SET catalog_id = ?, sort_order = ?
+WHERE variable_id = ?
+`, toCatalogID, nextSort, variableID); err != nil {
+		return err
+	}
+
+	return tx.Commit()
+}
+
+// DeleteVariable 删除一条变量记录。
+func (s *Store) DeleteVariable(ctx context.Context, variableID string) error {
+	variableID = strings.TrimSpace(variableID)
+	if variableID == "" {
+		return fmt.Errorf("missing variable id")
+	}
+
+	if _, err := s.db.ExecContext(ctx, `
+DELETE FROM editor_variables
+WHERE variable_id = ?
+`, variableID); err != nil {
+		return err
+	}
+	return nil
+}
+
 // ListResourceGroups 返回指定类型的资源分组列表。
 func (s *Store) ListResourceGroups(ctx context.Context, gameID string, resourceType int) ([]storage.ResourceGroup, error) {
 	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
@@ -1325,6 +1729,126 @@ LIMIT 1
 		Width:    width,         // 逻辑宽度
 		Height:   height,        // 逻辑高度
 	}, nil
+}
+
+type variableCatalogRecord struct {
+	GameID       string // 分组所属作品 ID
+	VariableType int    // 分组所属变量类型
+	Name         string // 分组名称
+}
+
+type variableRecordInfo struct {
+	GameID       string // 变量所属作品 ID
+	VariableType int    // 变量所属类型
+	CatalogID    string // 变量当前分组 ID
+	SortOrder    int    // 变量当前排序号
+}
+
+// ensureDefaultVariableCatalog 确保普通变量和永久变量至少存在一个 default 分组。
+func (s *Store) ensureDefaultVariableCatalog(ctx context.Context, gameID string, variableType int) error {
+	if variableType != storage.VariableTypeNormal && variableType != storage.VariableTypePermanent {
+		return nil
+	}
+
+	return s.CreateVariableCatalog(ctx, gameID, variableType, "default")
+}
+
+// nextVariableCatalogSortOrder 返回指定作品和变量类型下下一个可用的分组排序号。
+func (s *Store) nextVariableCatalogSortOrder(ctx context.Context, gameID string, variableType int) (int, error) {
+	const query = `
+SELECT COALESCE(MAX(sort_order), -1) + 1
+FROM editor_variable_catalogs
+WHERE game_external_id = ? AND variable_type = ?
+`
+
+	var nextSort int // 下一个变量分组排序号
+	if err := s.db.QueryRowContext(ctx, query, gameID, variableType).Scan(&nextSort); err != nil {
+		return 0, err
+	}
+
+	return nextSort, nil
+}
+
+// nextVariableSortOrder 返回指定分组下下一个可用的变量排序号。
+func (s *Store) nextVariableSortOrder(ctx context.Context, catalogID string) (int, error) {
+	const query = `
+SELECT COALESCE(MAX(sort_order), -1) + 1
+FROM editor_variables
+WHERE catalog_id = ?
+`
+
+	var nextSort int // 下一个变量排序号
+	if err := s.db.QueryRowContext(ctx, query, catalogID).Scan(&nextSort); err != nil {
+		return 0, err
+	}
+
+	return nextSort, nil
+}
+
+// nextVariableSortOrderTx 返回指定分组下下一个可用的变量排序号，并复用当前事务。
+func (s *Store) nextVariableSortOrderTx(ctx context.Context, tx *sql.Tx, catalogID string) (int, error) {
+	const query = `
+SELECT COALESCE(MAX(sort_order), -1) + 1
+FROM editor_variables
+WHERE catalog_id = ?
+`
+
+	var nextSort int // 下一个变量排序号
+	if err := tx.QueryRowContext(ctx, query, catalogID).Scan(&nextSort); err != nil {
+		return 0, err
+	}
+
+	return nextSort, nil
+}
+
+// getVariableCatalog 读取一个变量分组的所属作品、类型和名称。
+func (s *Store) getVariableCatalog(ctx context.Context, catalogID string) (variableCatalogRecord, error) {
+	return s.getVariableCatalogWithQueryRow(ctx, s.db.QueryRowContext, catalogID)
+}
+
+// getVariableCatalogTx 读取一个变量分组的所属作品、类型和名称，并复用当前事务。
+func (s *Store) getVariableCatalogTx(ctx context.Context, tx *sql.Tx, catalogID string) (variableCatalogRecord, error) {
+	return s.getVariableCatalogWithQueryRow(ctx, tx.QueryRowContext, catalogID)
+}
+
+// getVariableCatalogWithQueryRow 抽象分组读取逻辑，便于复用普通连接和事务。
+func (s *Store) getVariableCatalogWithQueryRow(ctx context.Context, queryRow func(context.Context, string, ...any) *sql.Row, catalogID string) (variableCatalogRecord, error) {
+	const query = `
+SELECT game_external_id, variable_type, name
+FROM editor_variable_catalogs
+WHERE catalog_id = ?
+LIMIT 1
+`
+
+	var record variableCatalogRecord // 当前命中的变量分组信息
+	if err := queryRow(ctx, query, catalogID).Scan(&record.GameID, &record.VariableType, &record.Name); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return variableCatalogRecord{}, fmt.Errorf("variable catalog %s not found", catalogID)
+		}
+		return variableCatalogRecord{}, err
+	}
+
+	return record, nil
+}
+
+// getVariableRecordTx 读取变量所属作品、类型、分组和排序信息，并复用当前事务。
+func (s *Store) getVariableRecordTx(ctx context.Context, tx *sql.Tx, variableID string) (variableRecordInfo, error) {
+	const query = `
+SELECT game_external_id, variable_type, catalog_id, sort_order
+FROM editor_variables
+WHERE variable_id = ?
+LIMIT 1
+`
+
+	var record variableRecordInfo // 当前命中的变量信息
+	if err := tx.QueryRowContext(ctx, query, variableID).Scan(&record.GameID, &record.VariableType, &record.CatalogID, &record.SortOrder); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return variableRecordInfo{}, fmt.Errorf("variable %s not found", variableID)
+		}
+		return variableRecordInfo{}, err
+	}
+
+	return record, nil
 }
 
 // normalizeCatalogNames 清洗分组名并保持前端传入顺序。

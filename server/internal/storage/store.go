@@ -19,6 +19,10 @@ const (
 	DocumentKindFavor   = "favor"   // 常用组件列表
 	DocumentKindCheat   = "cheat"   // 防作弊条件列表
 	DocumentKindI18n    = "i18n"    // 多语言文档
+
+	VariableTypeNormal    = 1 // 普通变量
+	VariableTypePermanent = 2 // 永久变量
+	VariableTypeSystem    = 3 // 系统变量，只读返回
 )
 
 // GameInfo 对应编辑器首屏读取的作品基础信息。
@@ -114,6 +118,63 @@ type Commodity struct {
 	Effect       string `json:"effect"`       // 字符串化 effect，前端会再次 JSON.parse
 }
 
+// VariableGroup 表示变量管理页与选择弹窗共用的一组变量。
+type VariableGroup struct {
+	ID       string     `json:"id"`       // 分组 ID
+	Label    string     `json:"label"`    // 分组名称
+	Children []Variable `json:"children"` // 分组下的变量列表
+}
+
+// Variable 表示变量管理页消费的一条变量记录。
+type Variable struct {
+	CatalogID   string `json:"catalogId"`   // 所属分组 ID
+	ID          string `json:"id"`          // 变量 ID
+	Key         string `json:"key"`         // 变量名
+	NumberValue int    `json:"numberValue"` // 固定数值
+	RandMax     int    `json:"randMax"`     // 随机最大值
+	RandMin     int    `json:"randMin"`     // 随机最小值
+	StringValue string `json:"stringValue"` // 字符串值
+	Comment     string `json:"comment"`     // 备注
+	ValueType   int    `json:"valueType"`   // 1 数值、2 字符串
+	Flag        int    `json:"flag"`        // 0 固定、1 随机
+}
+
+// SystemVariableGroups 返回当前前端可见的系统变量分组。
+func SystemVariableGroups() []VariableGroup {
+	return []VariableGroup{
+		{
+			ID:    "system-default", // 系统变量当前只有一个只读分组
+			Label: "default",
+			Children: []Variable{
+				{
+					CatalogID:   "system-default",
+					ID:          "system-is-bought",
+					Key:         "system_is_bought",
+					NumberValue: 0,
+					RandMax:     0,
+					RandMin:     0,
+					StringValue: "",
+					Comment:     "已购买商品记录",
+					ValueType:   1,
+					Flag:        0,
+				},
+				{
+					CatalogID:   "system-default",
+					ID:          "system-language",
+					Key:         "system_language",
+					NumberValue: 1,
+					RandMax:     0,
+					RandMin:     0,
+					StringValue: "",
+					Comment:     "当前语言",
+					ValueType:   1,
+					Flag:        0,
+				},
+			},
+		},
+	}
+}
+
 // BootstrapStore 只包含当前已接通接口所需的最小读写能力。
 type BootstrapStore interface {
 	GetGameInfo(ctx context.Context, gameID string) (GameInfo, error)
@@ -154,4 +215,12 @@ type BootstrapStore interface {
 	SaveSpine(ctx context.Context, bundle SpineBundle) error
 	GetSpine(ctx context.Context, spineID string) (SpineBundleDetail, error)
 	ListCommodities(ctx context.Context, gameID string, productType int) ([]Commodity, error)
+	ListVariableGroups(ctx context.Context, gameID string, variableType int) ([]VariableGroup, error)
+	CreateVariableCatalog(ctx context.Context, gameID string, variableType int, name string) error
+	RenameVariableCatalog(ctx context.Context, catalogID string, name string) error
+	DeleteVariableCatalog(ctx context.Context, catalogID string) error
+	CreateVariable(ctx context.Context, gameID string, variableType int, item Variable) (string, error)
+	UpdateVariable(ctx context.Context, item Variable, toCatalogID string) error
+	MoveVariable(ctx context.Context, variableID string, toCatalogID string) error
+	DeleteVariable(ctx context.Context, variableID string) error
 }

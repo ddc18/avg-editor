@@ -4,12 +4,87 @@
 
 ## 当前状态
 
-- 当前目标：在已完成 M3 的素材与 Spine 组装链路基础上，继续推进页面级真实点击验收，并准备进入后续 M3/M4 步骤。
-- 当前阶段：已完成步骤 13、14、15、16、17、18、19、20、21；函数写链路、UI 写链路、设置/多语言/常用组件写链路、剧情查找替换、普通文件签名直传、素材目录/多语言建组/改名/移动/删除，以及 Spine 组装与回读链路已经接通。
+- 当前目标：在已完成 M3 素材链路与 M4 变量链路基础上，继续推进数组与商品相关接口，并补强页面级真实点击验收。
+- 当前阶段：已完成步骤 13、14、15、16、17、18、19、20、21、22、23；函数写链路、UI 写链路、设置/多语言/常用组件写链路、剧情查找替换、普通文件签名直传、素材目录/多语言建组/改名/移动/删除、Spine 组装与回读，以及变量分组和变量值的查询/增删改/移动链路已经接通。
 - 下一步：
-  - 先执行数据库迁移 `server/migrations/0007_step21_spines.sql`，让本地 MySQL 与新代码保持一致。
-  - 页面侧可继续补一轮真实点击验收，重点覆盖：Spine 新建、替换子文件、下载 ZIP、删除 Spine 组，以及普通素材的新建目录/上传/移动/重命名/删除。
-  - Playwright 冒烟基座已可复用，M2/M3 的页面写链路验收仍建议继续补强。
+  - 执行数据库迁移 `server/migrations/0008_step22_variables.sql`，让本地 MySQL 与变量新代码保持一致。
+  - 继续实现步骤 24、25，把数组分组、行数调整和数组项增删改接上。
+  - 页面侧可继续补一轮真实点击验收，重点覆盖变量分组创建、变量新增/移动/删除，以及此前 M3 的素材与 Spine 写链路。
+
+### 2026-12-16 22. 完成步骤 22 的变量分组查询与管理
+
+- 对应实施步骤：22
+- 存储层变更：
+  - `server/internal/storage/store.go` 新增变量模型与接口：
+    - `VariableGroup`
+    - `Variable`
+    - `ListVariableGroups`
+    - `CreateVariableCatalog`
+    - `RenameVariableCatalog`
+    - `DeleteVariableCatalog`
+  - `server/internal/storage/memory/store.go` 新增内存态变量分组样本与增删改能力：
+    - 普通变量、永久变量会自动补一个 `default` 分组
+    - 系统变量 `type=3` 直接返回内置只读分组
+  - `server/internal/storage/mysql/store.go` 新增 MySQL 变量分组读写：
+    - 查询按 `sort_order` 返回分组与 children
+    - 普通变量和永久变量查询时自动补齐 `default` 分组
+- HTTP 接口变更：
+  - 新增路由与 handler：
+    - `GET /var/queryList`
+    - `POST /var/createCatalog`
+    - `POST /var/renameCatalog`
+    - `DELETE /var/delCatalog`
+- 契约实现要点：
+  - `var/queryList` 按前端约定返回 **JSON 字符串**
+  - `createCatalog` 的 `type` 兼容前端 body 中的字符串 `"1"`、`"2"`
+  - 系统变量沿用同一查询接口返回，当前内置：
+    - `system_is_bought`
+    - `system_language`
+- 数据库迁移：
+  - 新增 `server/migrations/0008_step22_variables.sql`
+  - 新表：
+    - `editor_variable_catalogs`
+    - `editor_variables`
+- 测试补充：
+  - `server/internal/httpapi/server_test.go` 新增覆盖：
+    - 普通变量分组查询
+    - 系统变量查询
+    - 分组创建、重命名、删除
+
+### 2026-12-16 23. 完成步骤 23 的变量创建、编辑、移动与删除
+
+- 对应实施步骤：23
+- 存储层变更：
+  - `server/internal/storage/store.go` 新增变量写接口：
+    - `CreateVariable`
+    - `UpdateVariable`
+    - `MoveVariable`
+    - `DeleteVariable`
+  - `server/internal/storage/mysql/store.go` 中变量写链路已支持：
+    - 新增变量按目标分组追加排序
+    - 编辑变量时可同步切组
+    - 移动变量会校验目标分组与源变量属于同一作品和同一变量类型
+  - `server/internal/storage/memory/store.go` 已补齐对应内存实现，供 `httptest` 使用
+- HTTP 接口变更：
+  - 新增路由与 handler：
+    - `POST /var/createVar`
+    - `POST /var/editVar`
+    - `POST /var/moveVar`
+    - `DELETE /var/delVar`
+- 契约实现要点：
+  - `createVar` 兼容前端 body 中字符串类型的 `type`
+  - `editVar` 按前端协议消费 `toCatalogId`
+  - `moveVar` 和 `delVar` 延续前端现有的最小字段协议
+- 测试补充：
+  - `server/internal/httpapi/server_test.go` 新增变量闭环用例，覆盖：
+    - 新增分组
+    - 新增变量
+    - 编辑变量并切组
+    - 单独移动变量
+    - 删除变量
+    - 删除已重命名分组
+- 验证结果：
+  - `"/Users/mengdongpeng/.local/toolchains/go-1.27.5/bin/go" test ./...` 已通过
 
 ### 2026-12-16 21. 完成步骤 21 的 Spine 组装与回读
 

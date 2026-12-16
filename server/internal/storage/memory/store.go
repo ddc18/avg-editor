@@ -13,31 +13,33 @@ import (
 
 // Store 用内存数据承载 httptest 的固定样本。
 type Store struct {
-	games       map[string]storage.GameInfo             // 按作品 ID 索引的测试作品
-	teamLogins  map[string]map[string]storage.TeamLogin // 按作品和用户索引的团队身份
-	fonts       []storage.Font                          // 首屏字体列表
-	trees       map[string]map[string]string            // 按作品和树类型索引的目录 JSON
-	contents    map[string]SeedContent                  // 按节点 ID 索引的详情内容
-	documents   map[string]map[string]string            // 按作品和文档类型索引的作品级文档
-	resources   map[string][]SeedResourceGroup          // 按作品索引的资源分组样本
-	lookup      map[string]SeedResourceInfo             // 按资源 ID 或 spineId 索引的资源详情
-	spines      map[string]storage.SpineBundle          // 按 Spine 组 ID 索引的组装结果
-	commodities map[string][]storage.Commodity          // 按作品索引的商品样本
-	nextNodeID  uint64                                  // 复用的内存 ID 游标，供节点和 Spine 测试生成唯一 ID
+	games       map[string]storage.GameInfo                // 按作品 ID 索引的测试作品
+	teamLogins  map[string]map[string]storage.TeamLogin    // 按作品和用户索引的团队身份
+	fonts       []storage.Font                             // 首屏字体列表
+	trees       map[string]map[string]string               // 按作品和树类型索引的目录 JSON
+	contents    map[string]SeedContent                     // 按节点 ID 索引的详情内容
+	documents   map[string]map[string]string               // 按作品和文档类型索引的作品级文档
+	variableMap map[string]map[int][]storage.VariableGroup // 按作品和变量类型索引的变量分组
+	resources   map[string][]SeedResourceGroup             // 按作品索引的资源分组样本
+	lookup      map[string]SeedResourceInfo                // 按资源 ID 或 spineId 索引的资源详情
+	spines      map[string]storage.SpineBundle             // 按 Spine 组 ID 索引的组装结果
+	commodities map[string][]storage.Commodity             // 按作品索引的商品样本
+	nextNodeID  uint64                                     // 复用的内存 ID 游标，供节点和 Spine 测试生成唯一 ID
 }
 
 // Seed 打包测试时需要的最小样本。
 type Seed struct {
-	Games       map[string]storage.GameInfo             // 作品基础信息
-	TeamLogins  map[string]map[string]storage.TeamLogin // 团队身份样本
-	Fonts       []storage.Font                          // 字体样本
-	Trees       map[string]map[string]string            // 树结构样本
-	Contents    map[string]SeedContent                  // 节点详情样本
-	Documents   map[string]map[string]string            // 作品级文档样本
-	Resources   map[string][]SeedResourceGroup          // 资源分组样本
-	Lookup      map[string]SeedResourceInfo             // 资源详情样本
-	Spines      map[string]storage.SpineBundle          // Spine 组装样本
-	Commodities map[string][]storage.Commodity          // 商品样本
+	Games       map[string]storage.GameInfo                // 作品基础信息
+	TeamLogins  map[string]map[string]storage.TeamLogin    // 团队身份样本
+	Fonts       []storage.Font                             // 字体样本
+	Trees       map[string]map[string]string               // 树结构样本
+	Contents    map[string]SeedContent                     // 节点详情样本
+	Documents   map[string]map[string]string               // 作品级文档样本
+	Variables   map[string]map[int][]storage.VariableGroup // 变量分组样本
+	Resources   map[string][]SeedResourceGroup             // 资源分组样本
+	Lookup      map[string]SeedResourceInfo                // 资源详情样本
+	Spines      map[string]storage.SpineBundle             // Spine 组装样本
+	Commodities map[string][]storage.Commodity             // 商品样本
 }
 
 // SeedContent 表示一个节点详情在内存中的固定样本。
@@ -76,6 +78,7 @@ func NewStore(seed Seed) *Store {
 		trees:       seed.Trees,
 		contents:    seed.Contents,
 		documents:   seed.Documents,
+		variableMap: seed.Variables,
 		resources:   seed.Resources,
 		lookup:      seed.Lookup,
 		spines:      seed.Spines,
@@ -473,6 +476,181 @@ func (s *Store) DeleteFavorItem(ctx context.Context, gameID string, name string)
 	}
 
 	return s.SaveGameDocument(ctx, gameID, storage.DocumentKindFavor, string(payload))
+}
+
+// ListVariableGroups 返回指定作品和类型下的变量分组列表。
+func (s *Store) ListVariableGroups(ctx context.Context, gameID string, variableType int) ([]storage.VariableGroup, error) {
+	if variableType == storage.VariableTypeSystem {
+		return cloneVariableGroups(storage.SystemVariableGroups()), nil // 系统变量当前按只读内置样本返回
+	}
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return nil, err
+	}
+
+	groups := s.ensureVariableGroups(gameID, variableType) // 当前作品与类型对应的变量分组
+	return cloneVariableGroups(groups), nil
+}
+
+// CreateVariableCatalog 新增一个变量分组；同名分组按幂等处理。
+func (s *Store) CreateVariableCatalog(ctx context.Context, gameID string, variableType int, name string) error {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return err
+	}
+
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return fmt.Errorf("missing variable catalog name")
+	}
+
+	groups := s.ensureVariableGroups(gameID, variableType) // 当前作品与类型对应的变量分组
+	for _, group := range groups {
+		if group.Label == name {
+			return nil // 已存在同名分组时保持幂等
+		}
+	}
+
+	catalogID := "var-catalog-" + strconv.FormatUint(atomic.AddUint64(&s.nextNodeID, 1), 10) // 新分组 ID
+	s.variableMap[gameID][variableType] = append(groups, storage.VariableGroup{
+		ID:       catalogID,
+		Label:    name,
+		Children: []storage.Variable{},
+	})
+	return nil
+}
+
+// RenameVariableCatalog 重命名一个变量分组。
+func (s *Store) RenameVariableCatalog(_ context.Context, catalogID string, name string) error {
+	catalogID = strings.TrimSpace(catalogID)
+	name = strings.TrimSpace(name)
+	if catalogID == "" || name == "" {
+		return fmt.Errorf("missing variable catalog fields")
+	}
+
+	gameID, variableType, groupIndex := s.findVariableCatalog(catalogID) // 命中的分组位置
+	if groupIndex < 0 {
+		return fmt.Errorf("variable catalog %s not found", catalogID)
+	}
+	if s.variableMap[gameID][variableType][groupIndex].Label == "default" {
+		return nil // 默认分组不开放改名，保持前端现状
+	}
+
+	for index, group := range s.variableMap[gameID][variableType] {
+		if index != groupIndex && group.Label == name {
+			return nil // 同名分组已存在时保持幂等
+		}
+	}
+
+	s.variableMap[gameID][variableType][groupIndex].Label = name
+	return nil
+}
+
+// DeleteVariableCatalog 删除一个变量分组及其内部变量。
+func (s *Store) DeleteVariableCatalog(_ context.Context, catalogID string) error {
+	catalogID = strings.TrimSpace(catalogID)
+	if catalogID == "" {
+		return fmt.Errorf("missing variable catalog id")
+	}
+
+	gameID, variableType, groupIndex := s.findVariableCatalog(catalogID) // 命中的分组位置
+	if groupIndex < 0 {
+		return fmt.Errorf("variable catalog %s not found", catalogID)
+	}
+	if s.variableMap[gameID][variableType][groupIndex].Label == "default" {
+		return nil // 默认分组不开放删除，保持前端现状
+	}
+
+	s.variableMap[gameID][variableType] = append(
+		s.variableMap[gameID][variableType][:groupIndex],
+		s.variableMap[gameID][variableType][groupIndex+1:]...,
+	)
+	return nil
+}
+
+// CreateVariable 新增一条变量记录。
+func (s *Store) CreateVariable(ctx context.Context, gameID string, variableType int, item storage.Variable) (string, error) {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return "", err
+	}
+
+	groupIndex := s.findVariableCatalogInGame(gameID, variableType, item.CatalogID) // 目标分组位置
+	if groupIndex < 0 {
+		return "", fmt.Errorf("variable catalog %s not found", item.CatalogID)
+	}
+
+	variableID := "var-" + strconv.FormatUint(atomic.AddUint64(&s.nextNodeID, 1), 10) // 新变量 ID
+	item.ID = variableID
+	item.CatalogID = strings.TrimSpace(item.CatalogID)
+	s.variableMap[gameID][variableType][groupIndex].Children = append(s.variableMap[gameID][variableType][groupIndex].Children, item)
+	return variableID, nil
+}
+
+// UpdateVariable 更新变量内容，并按 toCatalogId 决定是否同步移动分组。
+func (s *Store) UpdateVariable(_ context.Context, item storage.Variable, toCatalogID string) error {
+	gameID, variableType, groupIndex, itemIndex := s.findVariable(item.ID) // 命中的变量位置
+	if itemIndex < 0 {
+		return fmt.Errorf("variable %s not found", item.ID)
+	}
+
+	targetCatalogID := strings.TrimSpace(toCatalogID)
+	if targetCatalogID == "" {
+		targetCatalogID = item.CatalogID
+	}
+	targetGroupIndex := s.findVariableCatalogInGame(gameID, variableType, targetCatalogID) // 目标分组位置
+	if targetGroupIndex < 0 {
+		return fmt.Errorf("target variable catalog %s not found", targetCatalogID)
+	}
+
+	item.CatalogID = targetCatalogID
+	if groupIndex == targetGroupIndex {
+		s.variableMap[gameID][variableType][groupIndex].Children[itemIndex] = item
+		return nil
+	}
+
+	s.variableMap[gameID][variableType][groupIndex].Children = append(
+		s.variableMap[gameID][variableType][groupIndex].Children[:itemIndex],
+		s.variableMap[gameID][variableType][groupIndex].Children[itemIndex+1:]...,
+	)
+	s.variableMap[gameID][variableType][targetGroupIndex].Children = append(s.variableMap[gameID][variableType][targetGroupIndex].Children, item)
+	return nil
+}
+
+// MoveVariable 把一条变量移动到新的分组。
+func (s *Store) MoveVariable(_ context.Context, variableID string, toCatalogID string) error {
+	gameID, variableType, groupIndex, itemIndex := s.findVariable(variableID) // 命中的变量位置
+	if itemIndex < 0 {
+		return fmt.Errorf("variable %s not found", variableID)
+	}
+
+	targetGroupIndex := s.findVariableCatalogInGame(gameID, variableType, strings.TrimSpace(toCatalogID)) // 目标分组位置
+	if targetGroupIndex < 0 {
+		return fmt.Errorf("target variable catalog %s not found", toCatalogID)
+	}
+	if groupIndex == targetGroupIndex {
+		return nil
+	}
+
+	item := s.variableMap[gameID][variableType][groupIndex].Children[itemIndex] // 待移动的变量记录
+	item.CatalogID = strings.TrimSpace(toCatalogID)
+	s.variableMap[gameID][variableType][groupIndex].Children = append(
+		s.variableMap[gameID][variableType][groupIndex].Children[:itemIndex],
+		s.variableMap[gameID][variableType][groupIndex].Children[itemIndex+1:]...,
+	)
+	s.variableMap[gameID][variableType][targetGroupIndex].Children = append(s.variableMap[gameID][variableType][targetGroupIndex].Children, item)
+	return nil
+}
+
+// DeleteVariable 删除一条变量记录。
+func (s *Store) DeleteVariable(_ context.Context, variableID string) error {
+	gameID, variableType, groupIndex, itemIndex := s.findVariable(variableID) // 命中的变量位置
+	if itemIndex < 0 {
+		return fmt.Errorf("variable %s not found", variableID)
+	}
+
+	s.variableMap[gameID][variableType][groupIndex].Children = append(
+		s.variableMap[gameID][variableType][groupIndex].Children[:itemIndex],
+		s.variableMap[gameID][variableType][groupIndex].Children[itemIndex+1:]...,
+	)
+	return nil
 }
 
 // ListResourceGroups 返回指定类型的资源分组列表。
@@ -928,6 +1106,90 @@ func (s *Store) GetSpine(_ context.Context, spineID string) (storage.SpineBundle
 		Width:    bundle.Width,  // json skeleton.width
 		Height:   bundle.Height, // json skeleton.height
 	}, nil
+}
+
+// ensureVariableGroups 确保指定作品和类型至少存在一个 default 分组。
+func (s *Store) ensureVariableGroups(gameID string, variableType int) []storage.VariableGroup {
+	if s.variableMap == nil {
+		s.variableMap = map[string]map[int][]storage.VariableGroup{} // 兜底初始化变量分组字典
+	}
+	if s.variableMap[gameID] == nil {
+		s.variableMap[gameID] = map[int][]storage.VariableGroup{}
+	}
+
+	groups := s.variableMap[gameID][variableType] // 当前作品与类型下的变量分组
+	for _, group := range groups {
+		if group.Label == "default" {
+			return groups
+		}
+	}
+
+	defaultGroup := storage.VariableGroup{
+		ID:       "var-catalog-" + strconv.FormatUint(atomic.AddUint64(&s.nextNodeID, 1), 10),
+		Label:    "default",
+		Children: []storage.Variable{},
+	}
+	s.variableMap[gameID][variableType] = append([]storage.VariableGroup{defaultGroup}, groups...)
+	return s.variableMap[gameID][variableType]
+}
+
+// findVariableCatalog 返回指定分组 ID 的作品、类型和下标。
+func (s *Store) findVariableCatalog(catalogID string) (string, int, int) {
+	for gameID, groupsByType := range s.variableMap {
+		for variableType, groups := range groupsByType {
+			for groupIndex, group := range groups {
+				if group.ID == catalogID {
+					return gameID, variableType, groupIndex
+				}
+			}
+		}
+	}
+
+	return "", 0, -1
+}
+
+// findVariableCatalogInGame 返回指定作品和类型下某个分组的下标。
+func (s *Store) findVariableCatalogInGame(gameID string, variableType int, catalogID string) int {
+	groups := s.ensureVariableGroups(gameID, variableType) // 当前作品与类型下的变量分组
+	for groupIndex, group := range groups {
+		if group.ID == catalogID {
+			return groupIndex
+		}
+	}
+
+	return -1
+}
+
+// findVariable 返回指定变量 ID 的作品、类型、分组下标和变量下标。
+func (s *Store) findVariable(variableID string) (string, int, int, int) {
+	for gameID, groupsByType := range s.variableMap {
+		for variableType, groups := range groupsByType {
+			for groupIndex, group := range groups {
+				for itemIndex, item := range group.Children {
+					if item.ID == variableID {
+						return gameID, variableType, groupIndex, itemIndex
+					}
+				}
+			}
+		}
+	}
+
+	return "", 0, -1, -1
+}
+
+// cloneVariableGroups 深拷贝变量分组，避免测试读接口直接改动内存样本。
+func cloneVariableGroups(groups []storage.VariableGroup) []storage.VariableGroup {
+	cloned := make([]storage.VariableGroup, 0, len(groups)) // 深拷贝后的变量分组
+	for _, group := range groups {
+		children := append([]storage.Variable(nil), group.Children...) // 分组下的变量副本
+		cloned = append(cloned, storage.VariableGroup{
+			ID:       group.ID,
+			Label:    group.Label,
+			Children: children,
+		})
+	}
+
+	return cloned
 }
 
 // findResourceGroupIndex 返回指定作品和类型下分组的下标。

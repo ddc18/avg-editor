@@ -116,6 +116,108 @@ INSERT INTO editor_game_documents (
 ON DUPLICATE KEY UPDATE
     data = VALUES(data);
 
+INSERT INTO editor_variable_catalogs (
+    catalog_id,
+    game_external_id,
+    variable_type,
+    name,
+    sort_order
+) VALUES (
+    'var-cat-default-1001',
+    1001,
+    1,
+    'default',
+    0
+), (
+    'var-cat-story-1001',
+    1001,
+    1,
+    'storyFlags',
+    1
+), (
+    'var-cat-perm-default-1001',
+    1001,
+    2,
+    'default',
+    0
+)
+ON DUPLICATE KEY UPDATE
+    game_external_id = VALUES(game_external_id),
+    variable_type = VALUES(variable_type),
+    name = VALUES(name),
+    sort_order = VALUES(sort_order);
+
+INSERT INTO editor_variables (
+    variable_id,
+    game_external_id,
+    variable_type,
+    catalog_id,
+    var_key,
+    number_value,
+    rand_max,
+    rand_min,
+    string_value,
+    comment,
+    value_type,
+    flag,
+    sort_order
+) VALUES (
+    'var-normal-gold-1001',
+    1001,
+    1,
+    'var-cat-default-1001',
+    'gold',
+    100,
+    0,
+    0,
+    '',
+    '金币数量',
+    1,
+    0,
+    0
+), (
+    'var-normal-route-1001',
+    1001,
+    1,
+    'var-cat-story-1001',
+    'routeFlag',
+    0,
+    3,
+    1,
+    '',
+    '剧情分线',
+    1,
+    1,
+    0
+), (
+    'var-perm-name-1001',
+    1001,
+    2,
+    'var-cat-perm-default-1001',
+    'playerName',
+    0,
+    0,
+    0,
+    'Alice',
+    '玩家名称',
+    2,
+    0,
+    0
+)
+ON DUPLICATE KEY UPDATE
+    game_external_id = VALUES(game_external_id),
+    variable_type = VALUES(variable_type),
+    catalog_id = VALUES(catalog_id),
+    var_key = VALUES(var_key),
+    number_value = VALUES(number_value),
+    rand_max = VALUES(rand_max),
+    rand_min = VALUES(rand_min),
+    string_value = VALUES(string_value),
+    comment = VALUES(comment),
+    value_type = VALUES(value_type),
+    flag = VALUES(flag),
+    sort_order = VALUES(sort_order);
+
 INSERT INTO editor_resources (
     resource_id,
     game_external_id,

@@ -876,6 +876,177 @@ func TestI18nEditPersistsDocument(t *testing.T) {
 	}
 }
 
+// TestVariableQueryListReturnsJSONString 验证变量分组按 JSON 字符串返回。
+func TestVariableQueryListReturnsJSONString(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	req := httptest.NewRequest(http.MethodGet, "/var/queryList?gameId=1001&type=1", nil)
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("unexpected status code: got %d want %d", recorder.Code, http.StatusOK)
+	}
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, recorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var dataString string // 变量分组 JSON 文本
+	mustDecodeJSON(t, envelope.Data, &dataString)
+	var groups []storage.VariableGroup // 变量分组数组
+	mustDecodeJSON(t, []byte(dataString), &groups)
+	if len(groups) != 2 {
+		t.Fatalf("unexpected variable group count: got %d want %d", len(groups), 2)
+	}
+	if groups[0].Label != "default" || groups[0].Children[0].Key != "gold" {
+		t.Fatalf("unexpected variable payload: %#v", groups)
+	}
+}
+
+// TestSystemVariableQueryListReturnsBuiltInGroup 验证系统变量通过同一路由返回只读分组。
+func TestSystemVariableQueryListReturnsBuiltInGroup(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	req := httptest.NewRequest(http.MethodGet, "/var/queryList?gameId=1001&type=3", nil)
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, req)
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, recorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var dataString string // 系统变量分组 JSON 文本
+	mustDecodeJSON(t, envelope.Data, &dataString)
+	var groups []storage.VariableGroup // 系统变量分组数组
+	mustDecodeJSON(t, []byte(dataString), &groups)
+	if len(groups) != 1 || len(groups[0].Children) != 2 {
+		t.Fatalf("unexpected system variable groups: %#v", groups)
+	}
+	if groups[0].Children[0].Key != "system_is_bought" || groups[0].Children[1].Key != "system_language" {
+		t.Fatalf("unexpected system variable payload: %#v", groups)
+	}
+}
+
+// TestVariableCatalogAndItemLifecycle 验证步骤 22 和 23 的变量分组与变量写链路。
+func TestVariableCatalogAndItemLifecycle(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	createCatalogReq := newJSONRequest(t, http.MethodPost, "/var/createCatalog", map[string]any{
+		"gameId": "1001",
+		"type":   "1",
+		"name":   "battle",
+	})
+	createCatalogRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(createCatalogRecorder, createCatalogReq)
+	assertSuccessEnvelope(t, createCatalogRecorder, "create variable catalog")
+
+	queryRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(queryRecorder, httptest.NewRequest(http.MethodGet, "/var/queryList?gameId=1001&type=1", nil))
+	groupMap := mustVariableGroupMap(t, queryRecorder.Body.Bytes())
+	battleGroup, ok := groupMap["battle"]
+	if !ok || battleGroup.ID == "" {
+		t.Fatalf("expected battle group to be created: %#v", groupMap)
+	}
+
+	createVarReq := newJSONRequest(t, http.MethodPost, "/var/createVar", map[string]any{
+		"gameId":      "1001",
+		"type":        "1",
+		"catalogId":   battleGroup.ID,
+		"key":         "hp",
+		"numberValue": 10,
+		"randMax":     0,
+		"randMin":     0,
+		"stringValue": "",
+		"comment":     "生命值",
+		"valueType":   1,
+		"flag":        0,
+	})
+	createVarRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(createVarRecorder, createVarReq)
+	assertSuccessEnvelope(t, createVarRecorder, "create variable")
+
+	queryAfterCreate := httptest.NewRecorder()
+	server.Handler().ServeHTTP(queryAfterCreate, httptest.NewRequest(http.MethodGet, "/var/queryList?gameId=1001&type=1", nil))
+	groupMap = mustVariableGroupMap(t, queryAfterCreate.Body.Bytes())
+	hpVar := findVariableByKey(groupMap["battle"].Children, "hp")
+	if hpVar.ID == "" || hpVar.NumberValue != 10 {
+		t.Fatalf("expected hp variable in battle group, got %#v", groupMap["battle"].Children)
+	}
+
+	editVarReq := newJSONRequest(t, http.MethodPost, "/var/editVar", map[string]any{
+		"id":          hpVar.ID,
+		"catalogId":   battleGroup.ID,
+		"toCatalogId": "var-cat-story-1001",
+		"key":         "hp",
+		"numberValue": 25,
+		"randMax":     0,
+		"randMin":     0,
+		"stringValue": "",
+		"comment":     "战斗生命值",
+		"valueType":   1,
+		"flag":        0,
+	})
+	editVarRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(editVarRecorder, editVarReq)
+	assertSuccessEnvelope(t, editVarRecorder, "edit variable")
+
+	queryAfterEdit := httptest.NewRecorder()
+	server.Handler().ServeHTTP(queryAfterEdit, httptest.NewRequest(http.MethodGet, "/var/queryList?gameId=1001&type=1", nil))
+	groupMap = mustVariableGroupMap(t, queryAfterEdit.Body.Bytes())
+	if findVariableByKey(groupMap["battle"].Children, "hp").ID != "" {
+		t.Fatalf("expected hp variable to leave battle group after edit move")
+	}
+	hpVar = findVariableByKey(groupMap["storyFlags"].Children, "hp")
+	if hpVar.ID == "" || hpVar.NumberValue != 25 || hpVar.Comment != "战斗生命值" {
+		t.Fatalf("expected edited hp variable in storyFlags group, got %#v", groupMap["storyFlags"].Children)
+	}
+
+	moveVarReq := newJSONRequest(t, http.MethodPost, "/var/moveVar", map[string]any{
+		"id":          hpVar.ID,
+		"toCatalogId": "var-cat-default-1001",
+	})
+	moveVarRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(moveVarRecorder, moveVarReq)
+	assertSuccessEnvelope(t, moveVarRecorder, "move variable")
+
+	renameCatalogReq := newJSONRequest(t, http.MethodPost, "/var/renameCatalog", map[string]any{
+		"id":   battleGroup.ID,
+		"name": "battleFinal",
+	})
+	renameCatalogRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(renameCatalogRecorder, renameCatalogReq)
+	assertSuccessEnvelope(t, renameCatalogRecorder, "rename variable catalog")
+
+	deleteVarRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(deleteVarRecorder, httptest.NewRequest(http.MethodDelete, "/var/delVar?id="+url.QueryEscape(hpVar.ID), nil))
+	assertSuccessEnvelope(t, deleteVarRecorder, "delete variable")
+
+	deleteCatalogRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(deleteCatalogRecorder, httptest.NewRequest(http.MethodDelete, "/var/delCatalog?id="+url.QueryEscape(battleGroup.ID), nil))
+	assertSuccessEnvelope(t, deleteCatalogRecorder, "delete variable catalog")
+
+	finalQueryRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(finalQueryRecorder, httptest.NewRequest(http.MethodGet, "/var/queryList?gameId=1001&type=1", nil))
+	groupMap = mustVariableGroupMap(t, finalQueryRecorder.Body.Bytes())
+	if _, ok := groupMap["battle"]; ok {
+		t.Fatalf("expected old battle group name to disappear after rename: %#v", groupMap)
+	}
+	if _, ok := groupMap["battleFinal"]; ok {
+		t.Fatalf("expected renamed battleFinal group to be deleted: %#v", groupMap)
+	}
+	if findVariableByKey(groupMap["default"].Children, "hp").ID != "" {
+		t.Fatalf("expected deleted hp variable to disappear from default group")
+	}
+	if findVariableByKey(groupMap["default"].Children, "enemyHp").ID != "" {
+		t.Fatalf("expected game 2002 variable not to leak into game 1001 payload")
+	}
+}
+
 // TestResourceQueryReturnsJSONString 验证素材列表按 JSON 字符串返回。
 func TestResourceQueryReturnsJSONString(t *testing.T) {
 	server := newTestServer() // 使用固定样本构造测试服务
@@ -1916,6 +2087,46 @@ func newTestServer() *Server {
 				storage.DocumentKindI18n:    `[{"key":"i18n-1001","id":"text1","zh-CN":"你好","zh-TW":"你好","en-US":"Hello","ja-JP":"こんにちは","ko-KR":"안녕하세요"}]`,
 			},
 		},
+		Variables: map[string]map[int][]storage.VariableGroup{
+			"1001": {
+				storage.VariableTypeNormal: {
+					{
+						ID:    "var-cat-default-1001",
+						Label: "default",
+						Children: []storage.Variable{
+							{CatalogID: "var-cat-default-1001", ID: "var-normal-gold-1001", Key: "gold", NumberValue: 100, RandMax: 0, RandMin: 0, StringValue: "", Comment: "金币数量", ValueType: 1, Flag: 0},
+						},
+					},
+					{
+						ID:    "var-cat-story-1001",
+						Label: "storyFlags",
+						Children: []storage.Variable{
+							{CatalogID: "var-cat-story-1001", ID: "var-normal-route-1001", Key: "routeFlag", NumberValue: 0, RandMax: 3, RandMin: 1, StringValue: "", Comment: "剧情分线", ValueType: 1, Flag: 1},
+						},
+					},
+				},
+				storage.VariableTypePermanent: {
+					{
+						ID:    "var-cat-perm-default-1001",
+						Label: "default",
+						Children: []storage.Variable{
+							{CatalogID: "var-cat-perm-default-1001", ID: "var-perm-name-1001", Key: "playerName", NumberValue: 0, RandMax: 0, RandMin: 0, StringValue: "Alice", Comment: "玩家名称", ValueType: 2, Flag: 0},
+						},
+					},
+				},
+			},
+			"2002": {
+				storage.VariableTypeNormal: {
+					{
+						ID:    "var-cat-default-2002",
+						Label: "default",
+						Children: []storage.Variable{
+							{CatalogID: "var-cat-default-2002", ID: "var-normal-other-2002", Key: "enemyHp", NumberValue: 50, RandMax: 0, RandMin: 0, StringValue: "", Comment: "另一作品变量", ValueType: 1, Flag: 0},
+						},
+					},
+				},
+			},
+		},
 		Resources: map[string][]memory.SeedResourceGroup{
 			"1001": {
 				{
@@ -2122,6 +2333,29 @@ func mustResourceGroupMap(t *testing.T, payload []byte) map[string][]map[string]
 	return result
 }
 
+// mustVariableGroupMap 把变量分组响应解析为按 label 索引的分组对象。
+func mustVariableGroupMap(t *testing.T, payload []byte) map[string]storage.VariableGroup {
+	t.Helper()
+
+	var envelope responseEnvelope // 当前变量分组响应
+	mustDecodeJSON(t, payload, &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success variable group envelope, got message=%d", envelope.Message)
+	}
+
+	var dataString string // 被字符串包裹的变量分组 JSON
+	mustDecodeJSON(t, envelope.Data, &dataString)
+	var groups []storage.VariableGroup // 变量分组数组
+	mustDecodeJSON(t, []byte(dataString), &groups)
+
+	result := make(map[string]storage.VariableGroup, len(groups)) // 按分组名索引的变量分组
+	for _, group := range groups {
+		result[group.Label] = group
+	}
+
+	return result
+}
+
 // mustResourceInfoList 把资源详情响应解析为对象数组。
 func mustResourceInfoList(t *testing.T, payload []byte) []map[string]any {
 	t.Helper()
@@ -2159,6 +2393,17 @@ func containsResourceName(resources []map[string]any, targetName string) bool {
 	}
 
 	return false
+}
+
+// findVariableByKey 在变量列表中查找指定变量名的记录。
+func findVariableByKey(items []storage.Variable, key string) storage.Variable {
+	for _, item := range items {
+		if item.Key == key {
+			return item
+		}
+	}
+
+	return storage.Variable{}
 }
 
 // mustDecodeJSON 统一处理测试里的 JSON 解码错误。
