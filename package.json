@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "dotenv -e .env.development next dev",
     "dev:test": "dotenv -e .env.test next dev",
+    "dev:e2e": "dotenv -e .env.test -- next dev -p 3210",
     "build:dev": "dotenv -e .env.development next build",
     "build:test": "dotenv -e .env.test next build",
     "build:pre": "dotenv -e .env.pre next build",
@@ -12,7 +13,11 @@
     "deploy:test": "cross-env NODE_ENV=test node ./autoDeploy.js",
     "deploy:prod": "cross-env NODE_ENV=prod node ./autoDeploy.js",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "e2e": "playwright test",
+    "e2e:install": "PLAYWRIGHT_DOWNLOAD_HOST=https://cdn.npmmirror.com/binaries/playwright playwright install chromium",
+    "e2e:headed": "playwright test --headed",
+    "e2e:report": "playwright show-report"
   },
   "dependencies": {
     "@ant-design/icons": "^5.3.6",
@@ -61,6 +66,7 @@
     "xlsx": "^0.18.5"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "@types/draft-js": "^0.11.18",
     "@types/lodash": "^4.17.1",
     "@types/node": "^20",

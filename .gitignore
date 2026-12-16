@@ -29,6 +29,14 @@ node_modules/
 .next
 .codegraph
 out
+
+#//////////////////////////
+# Playwright e2e
+#//////////////////////////
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
 editor
 editor-web
 autoDeploy.js

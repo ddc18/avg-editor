@@ -512,6 +512,50 @@
   - 步骤 12/14/15/16/17 的接口层验收已闭环，可作为回归基线复用。
   - 浏览器侧（页面点击）真实交互验收仍未执行，属已知缺口；如后续引入 e2e 框架可在此基础上补页面级用例。
 
+### 2026-12-15 16. 引入 Playwright 浏览器端到端（e2e）测试
+
+- 目的：补齐上一节遗留的“浏览器侧真实交互验收”缺口，让前端页面 + Go 服务能在真实浏览器里联动验证。
+- 技术选型：Playwright（`@playwright/test@1.66.0`），项目包管理器为 **pnpm**（存在 `pnpm-lock.yaml`）。
+- 变更文件：
+  - `package.json`：新增 devDependency `@playwright/test`，新增脚本：
+    - `dev:e2e`：`dotenv -e .env.test -- next dev -p 3210`（e2e 专用前端，端口 3210，避免与 dev 的 3000 冲突）
+    - `e2e` / `e2e:headed` / `e2e:report`：运行、有头运行、查看报告
+    - `e2e:install`：走 npmmirror 镜像安装 Chromium（见下方“网络注意”）
+  - `playwright.config.ts`（新建）：testDir `./e2e`，baseURL `http://127.0.0.1:3210`，自动拉起/复用前端 dev 服务。
+  - `e2e/editor.smoke.spec.ts`（新建）：首屏冒烟用例。
+  - `.gitignore`：忽略 `test-results/`、`playwright-report/`、`blob-report/`、`playwright/.cache/`。
+- 用例（2 条，均为页面级真实交互）：
+  - 首屏能取到作品信息并渲染顶部导航：断言 `/game/getInfo` 从浏览器发起且 `success=true`，`h1` 显示作品名“本地演示作品 A”，“共享项目”按钮可见。
+  - 首屏读取链路可达：断言 `/ui/queryList`、`/code/queryList`、`/story/queryList` 均从浏览器发起且 `success=true`。
+- 前置条件：后端 Go 服务需在 8080 运行；前端 dev 由 Playwright 自动拉起。
+- 验证结果：
+  - `pnpm e2e`（复用已启动 dev 服务）**2 passed (12.1s)**；停止服务后再次 `pnpm e2e`（由 Playwright 自动拉起 dev 服务）**2 passed (27.5s)**。
+- 踩坑与注意事项（重要）：
+  - **`dotenv` 需要 `--` 分隔符**：`dotenv -e .env.test -- next dev -p 3210`，否则 `-p` 会被 dotenv-cli 当作自身选项，导致进程立即退出。
+  - **不要用 `!process.env.CI` 判断 `reuseExistingServer`**：本机/沙箱会预设 `CI=true`，会让 Playwright 拒绝复用已占用端口并报 “is already used”。当前显式设为 `reuseExistingServer: true`。
+  - **网络**：官方 CDN（`cdn.playwright.dev`）在本机被限速到几乎不可用（下载长时间停在 0%）；改用 `PLAYWRIGHT_DOWNLOAD_HOST=https://cdn.npmmirror.com/binaries/playwright` 后正常，速度很快。该镜像地址已封装进 `pnpm e2e:install`。
+- 当前判断：
+  - 浏览器侧 e2e 骨架已跑通，可作为后续 UI 保存/还原、入口切换、导入导出等页面级验收的基座。
+  - 当前仅 2 条冒烟用例，尚未覆盖 M2 的写链路页面交互，可按需继续补用例。
+
+### 2026-12-15 17. 接入 Playwright MCP（让 IDE 内的 AI 直接操作浏览器）
+
+- 目的：补上“不写测试脚本、由 AI 直接开浏览器验收”的能力，与上一节的确定性 Playwright 套件互补。
+- 配置位置（**机器级，不在仓库内**）：`~/Library/Application Support/Trae/User/mcp.json`
+  ```json
+  "playwright": {
+    "command": "npx",
+    "args": ["-y", "@playwright/mcp@latest", "--browser", "chrome"]
+  }
+  ```
+- 为何用 `--browser chrome`：直接复用本机已安装的 Google Chrome，避免 MCP 自带 Playwright 版本要求另一份 Chromium 而触发下载。
+- 验证结果：`@playwright/mcp` 版本 `0.0.87`；以真实 MCP `initialize` 报文握手成功，返回 `serverInfo.name=Playwright`。
+- 注意事项：
+  - 该配置为**用户级**，其他机器/新人需要自行配置；仓库内不包含。
+  - 全局 `npm i -g @playwright/mcp` 在本机会被沙箱拦截（写 `~/.npm-global` 受限），故采用 `npx` 方式。
+  - 修改 `mcp.json` 后需在 Trae 里重载 MCP 服务（或重启 Trae）才会生效。
+- 当前判断：Playwright MCP 与 Playwright 测试套件是两类工具——前者用于探索式/AI 驱动的验收，后者用于可重复的回归基线，二者共存。
+
 ## 接手说明
 
 - 本地敏感配置文件：`server/.env.local`（已忽略，不入库）
