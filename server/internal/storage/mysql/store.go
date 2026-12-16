@@ -1078,6 +1078,334 @@ WHERE variable_id = ?
 	return nil
 }
 
+// ListArrayGroups 返回指定作品和类型下的数组定义列表。
+func (s *Store) ListArrayGroups(ctx context.Context, gameID string, arrayType int) ([]storage.ArrayGroup, error) {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return nil, err
+	}
+
+	const groupQuery = `
+SELECT array_id, name, value_type, max_count
+FROM editor_arrays
+WHERE game_external_id = ? AND array_type = ?
+ORDER BY sort_order ASC, id ASC
+`
+
+	rows, err := s.db.QueryContext(ctx, groupQuery, gameID, arrayType)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	groupMap := make(map[string]*storage.ArrayGroup) // 按数组 ID 聚合数组项
+	order := make([]string, 0)                       // 记录数组顺序
+	for rows.Next() {
+		var group storage.ArrayGroup // 当前数组定义
+		if err := rows.Scan(&group.ID, &group.Label, &group.ValueType, &group.MaxCount); err != nil {
+			return nil, err
+		}
+		group.Children = []storage.ArrayItem{}
+		groupMap[group.ID] = &group
+		order = append(order, group.ID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	const itemQuery = `
+SELECT item_id, array_id, number_value, rand_max, rand_min, string_value, comment, value_type, flag
+FROM editor_array_items
+WHERE game_external_id = ? AND array_type = ?
+ORDER BY sort_order ASC, id ASC
+`
+
+	itemRows, err := s.db.QueryContext(ctx, itemQuery, gameID, arrayType)
+	if err != nil {
+		return nil, err
+	}
+	defer itemRows.Close()
+
+	for itemRows.Next() {
+		var item storage.ArrayItem // 当前数组项记录
+		if err := itemRows.Scan(
+			&item.ID,
+			&item.CatalogID,
+			&item.NumberValue,
+			&item.RandMax,
+			&item.RandMin,
+			&item.StringValue,
+			&item.Comment,
+			&item.ValueType,
+			&item.Flag,
+		); err != nil {
+			return nil, err
+		}
+
+		group, ok := groupMap[item.CatalogID]
+		if !ok {
+			continue // 忽略父数组缺失的脏数据，避免影响整页读取
+		}
+		group.Children = append(group.Children, item)
+	}
+	if err := itemRows.Err(); err != nil {
+		return nil, err
+	}
+
+	result := make([]storage.ArrayGroup, 0, len(order)) // 按数组顺序输出结果
+	for _, arrayID := range order {
+		result = append(result, *groupMap[arrayID])
+	}
+
+	return result, nil
+}
+
+// CreateArrayGroup 新增一个数组定义；同名数组按幂等处理。
+func (s *Store) CreateArrayGroup(ctx context.Context, gameID string, arrayType int, name string) error {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return err
+	}
+
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return fmt.Errorf("missing array name")
+	}
+
+	arrayID, err := newNodeID()
+	if err != nil {
+		return err
+	}
+	nextSort, err := s.nextArrayGroupSortOrder(ctx, gameID, arrayType)
+	if err != nil {
+		return err
+	}
+
+	const query = `
+INSERT INTO editor_arrays (
+	array_id,
+	game_external_id,
+	array_type,
+	name,
+	value_type,
+	max_count,
+	sort_order
+)
+VALUES (?, ?, ?, ?, 1, 1, ?)
+ON DUPLICATE KEY UPDATE name = VALUES(name)
+`
+
+	_, err = s.db.ExecContext(ctx, query, arrayID, gameID, arrayType, name, nextSort)
+	return err
+}
+
+// ModifyArrayGroup 修改数组配置，并在缩容时删除尾部数组项。
+func (s *Store) ModifyArrayGroup(ctx context.Context, arrayID string, valueType int, maxCount int) error {
+	arrayID = strings.TrimSpace(arrayID)
+	if arrayID == "" {
+		return fmt.Errorf("missing array id")
+	}
+	if maxCount < 1 || maxCount > 50 {
+		return fmt.Errorf("invalid maxCount %d", maxCount)
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err := s.getArrayGroupTx(ctx, tx, arrayID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+UPDATE editor_arrays
+SET value_type = ?, max_count = ?
+WHERE array_id = ?
+`, valueType, maxCount, arrayID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+DELETE FROM editor_array_items
+WHERE array_id = ? AND sort_order >= ?
+`, arrayID, maxCount); err != nil {
+		return err
+	}
+	if err := s.normalizeArrayItemSortOrdersTx(ctx, tx, arrayID); err != nil {
+		return err
+	}
+
+	return tx.Commit()
+}
+
+// DeleteArrayGroup 删除整个数组定义及其数组项。
+func (s *Store) DeleteArrayGroup(ctx context.Context, arrayID string) error {
+	arrayID = strings.TrimSpace(arrayID)
+	if arrayID == "" {
+		return fmt.Errorf("missing array id")
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err := s.getArrayGroupTx(ctx, tx, arrayID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+DELETE FROM editor_array_items
+WHERE array_id = ?
+`, arrayID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+DELETE FROM editor_arrays
+WHERE array_id = ?
+`, arrayID); err != nil {
+		return err
+	}
+
+	return tx.Commit()
+}
+
+// CreateArrayItem 新增一条数组项记录。
+func (s *Store) CreateArrayItem(ctx context.Context, arrayType int, item storage.ArrayItem) (string, error) {
+	item.CatalogID = strings.TrimSpace(item.CatalogID)
+	if item.CatalogID == "" {
+		return "", fmt.Errorf("missing array item fields")
+	}
+
+	group, err := s.getArrayGroup(ctx, item.CatalogID)
+	if err != nil {
+		return "", err
+	}
+	if group.ArrayType != arrayType {
+		return "", fmt.Errorf("array %s does not match type %d", item.CatalogID, arrayType)
+	}
+	count, err := s.countArrayItems(ctx, item.CatalogID)
+	if err != nil {
+		return "", err
+	}
+	if count >= group.MaxCount {
+		return "", fmt.Errorf("array %s exceeds maxCount %d", item.CatalogID, group.MaxCount)
+	}
+
+	itemID, err := newNodeID()
+	if err != nil {
+		return "", err
+	}
+	nextSort, err := s.nextArrayItemSortOrder(ctx, item.CatalogID)
+	if err != nil {
+		return "", err
+	}
+
+	const query = `
+INSERT INTO editor_array_items (
+	item_id,
+	game_external_id,
+	array_type,
+	array_id,
+	number_value,
+	rand_max,
+	rand_min,
+	string_value,
+	comment,
+	value_type,
+	flag,
+	sort_order
+)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+`
+
+	_, err = s.db.ExecContext(
+		ctx,
+		query,
+		itemID,
+		group.GameID,
+		group.ArrayType,
+		item.CatalogID,
+		item.NumberValue,
+		item.RandMax,
+		item.RandMin,
+		item.StringValue,
+		item.Comment,
+		item.ValueType,
+		item.Flag,
+		nextSort,
+	)
+	if err != nil {
+		return "", err
+	}
+
+	return itemID, nil
+}
+
+// UpdateArrayItem 更新一条数组项记录。
+func (s *Store) UpdateArrayItem(ctx context.Context, item storage.ArrayItem) error {
+	item.ID = strings.TrimSpace(item.ID)
+	item.CatalogID = strings.TrimSpace(item.CatalogID)
+	if item.ID == "" {
+		return fmt.Errorf("missing array item fields")
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	itemInfo, err := s.getArrayItemTx(ctx, tx, item.ID)
+	if err != nil {
+		return err
+	}
+	if item.CatalogID == "" {
+		item.CatalogID = itemInfo.ArrayID
+	}
+	if item.CatalogID != itemInfo.ArrayID {
+		return fmt.Errorf("array item %s cannot move across arrays", item.ID)
+	}
+
+	if _, err := tx.ExecContext(ctx, `
+UPDATE editor_array_items
+SET number_value = ?, rand_max = ?, rand_min = ?, string_value = ?, comment = ?, value_type = ?, flag = ?
+WHERE item_id = ?
+`, item.NumberValue, item.RandMax, item.RandMin, item.StringValue, item.Comment, item.ValueType, item.Flag, item.ID); err != nil {
+		return err
+	}
+
+	return tx.Commit()
+}
+
+// DeleteArrayItem 删除一条数组项记录。
+func (s *Store) DeleteArrayItem(ctx context.Context, itemID string) error {
+	itemID = strings.TrimSpace(itemID)
+	if itemID == "" {
+		return fmt.Errorf("missing array item id")
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	itemInfo, err := s.getArrayItemTx(ctx, tx, itemID)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+DELETE FROM editor_array_items
+WHERE item_id = ?
+`, itemID); err != nil {
+		return err
+	}
+	if err := s.normalizeArrayItemSortOrdersTx(ctx, tx, itemInfo.ArrayID); err != nil {
+		return err
+	}
+
+	return tx.Commit()
+}
+
 // ListResourceGroups 返回指定类型的资源分组列表。
 func (s *Store) ListResourceGroups(ctx context.Context, gameID string, resourceType int) ([]storage.ResourceGroup, error) {
 	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
@@ -1744,6 +2072,16 @@ type variableRecordInfo struct {
 	SortOrder    int    // 变量当前排序号
 }
 
+type arrayGroupRecord struct {
+	GameID    string // 数组所属作品 ID
+	ArrayType int    // 数组所属类型
+	MaxCount  int    // 数组当前最大行数
+}
+
+type arrayItemRecord struct {
+	ArrayID string // 数组项所属数组 ID
+}
+
 // ensureDefaultVariableCatalog 确保普通变量和永久变量至少存在一个 default 分组。
 func (s *Store) ensureDefaultVariableCatalog(ctx context.Context, gameID string, variableType int) error {
 	if variableType != storage.VariableTypeNormal && variableType != storage.VariableTypePermanent {
@@ -1849,6 +2187,142 @@ LIMIT 1
 	}
 
 	return record, nil
+}
+
+// nextArrayGroupSortOrder 返回指定作品和数组类型下下一个可用的数组排序号。
+func (s *Store) nextArrayGroupSortOrder(ctx context.Context, gameID string, arrayType int) (int, error) {
+	const query = `
+SELECT COALESCE(MAX(sort_order), -1) + 1
+FROM editor_arrays
+WHERE game_external_id = ? AND array_type = ?
+`
+
+	var nextSort int // 下一个数组排序号
+	if err := s.db.QueryRowContext(ctx, query, gameID, arrayType).Scan(&nextSort); err != nil {
+		return 0, err
+	}
+
+	return nextSort, nil
+}
+
+// nextArrayItemSortOrder 返回指定数组下下一个可用的数组项排序号。
+func (s *Store) nextArrayItemSortOrder(ctx context.Context, arrayID string) (int, error) {
+	const query = `
+SELECT COALESCE(MAX(sort_order), -1) + 1
+FROM editor_array_items
+WHERE array_id = ?
+`
+
+	var nextSort int // 下一个数组项排序号
+	if err := s.db.QueryRowContext(ctx, query, arrayID).Scan(&nextSort); err != nil {
+		return 0, err
+	}
+
+	return nextSort, nil
+}
+
+// countArrayItems 返回指定数组当前已保存的数组项数量。
+func (s *Store) countArrayItems(ctx context.Context, arrayID string) (int, error) {
+	const query = `
+SELECT COUNT(*)
+FROM editor_array_items
+WHERE array_id = ?
+`
+
+	var count int // 当前数组项数量
+	if err := s.db.QueryRowContext(ctx, query, arrayID).Scan(&count); err != nil {
+		return 0, err
+	}
+
+	return count, nil
+}
+
+// getArrayGroup 读取一个数组定义的所属作品、类型和最大行数。
+func (s *Store) getArrayGroup(ctx context.Context, arrayID string) (arrayGroupRecord, error) {
+	return s.getArrayGroupWithQueryRow(ctx, s.db.QueryRowContext, arrayID)
+}
+
+// getArrayGroupTx 读取一个数组定义的所属作品、类型和最大行数，并复用当前事务。
+func (s *Store) getArrayGroupTx(ctx context.Context, tx *sql.Tx, arrayID string) (arrayGroupRecord, error) {
+	return s.getArrayGroupWithQueryRow(ctx, tx.QueryRowContext, arrayID)
+}
+
+// getArrayGroupWithQueryRow 抽象数组读取逻辑，便于复用普通连接和事务。
+func (s *Store) getArrayGroupWithQueryRow(ctx context.Context, queryRow func(context.Context, string, ...any) *sql.Row, arrayID string) (arrayGroupRecord, error) {
+	const query = `
+SELECT game_external_id, array_type, max_count
+FROM editor_arrays
+WHERE array_id = ?
+LIMIT 1
+`
+
+	var record arrayGroupRecord // 当前命中的数组信息
+	if err := queryRow(ctx, query, arrayID).Scan(&record.GameID, &record.ArrayType, &record.MaxCount); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return arrayGroupRecord{}, fmt.Errorf("array %s not found", arrayID)
+		}
+		return arrayGroupRecord{}, err
+	}
+
+	return record, nil
+}
+
+// getArrayItemTx 读取数组项所属的数组 ID，并复用当前事务。
+func (s *Store) getArrayItemTx(ctx context.Context, tx *sql.Tx, itemID string) (arrayItemRecord, error) {
+	const query = `
+SELECT array_id
+FROM editor_array_items
+WHERE item_id = ?
+LIMIT 1
+`
+
+	var record arrayItemRecord // 当前命中的数组项信息
+	if err := tx.QueryRowContext(ctx, query, itemID).Scan(&record.ArrayID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return arrayItemRecord{}, fmt.Errorf("array item %s not found", itemID)
+		}
+		return arrayItemRecord{}, err
+	}
+
+	return record, nil
+}
+
+// normalizeArrayItemSortOrdersTx 重新压实指定数组下的数组项排序号。
+func (s *Store) normalizeArrayItemSortOrdersTx(ctx context.Context, tx *sql.Tx, arrayID string) error {
+	rows, err := tx.QueryContext(ctx, `
+SELECT item_id
+FROM editor_array_items
+WHERE array_id = ?
+ORDER BY sort_order ASC, id ASC
+`, arrayID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	itemIDs := make([]string, 0, 8) // 当前数组下按顺序保留的数组项 ID
+	for rows.Next() {
+		var itemID string // 当前数组项 ID
+		if err := rows.Scan(&itemID); err != nil {
+			return err
+		}
+		itemIDs = append(itemIDs, itemID)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	for index, itemID := range itemIDs {
+		if _, err := tx.ExecContext(ctx, `
+UPDATE editor_array_items
+SET sort_order = ?
+WHERE item_id = ?
+`, index, itemID); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 // normalizeCatalogNames 清洗分组名并保持前端传入顺序。

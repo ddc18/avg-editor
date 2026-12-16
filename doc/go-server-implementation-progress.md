@@ -4,12 +4,85 @@
 
 ## 当前状态
 
-- 当前目标：在已完成 M3 素材链路与 M4 变量链路基础上，继续推进数组与商品相关接口，并补强页面级真实点击验收。
-- 当前阶段：已完成步骤 13、14、15、16、17、18、19、20、21、22、23；函数写链路、UI 写链路、设置/多语言/常用组件写链路、剧情查找替换、普通文件签名直传、素材目录/多语言建组/改名/移动/删除、Spine 组装与回读，以及变量分组和变量值的查询/增删改/移动链路已经接通。
+- 当前目标：在已完成 M3 素材链路、M4 变量链路和数组链路基础上，继续推进商品与条件接口，并补强页面级真实点击验收。
+- 当前阶段：已完成步骤 13、14、15、16、17、18、19、20、21、22、23、24、25；函数写链路、UI 写链路、设置/多语言/常用组件写链路、剧情查找替换、普通文件签名直传、素材目录/多语言建组/改名/移动/删除、Spine 组装与回读，以及变量分组/变量值、数组定义/数组项的查询与写入链路已经接通。
 - 下一步：
-  - 执行数据库迁移 `server/migrations/0008_step22_variables.sql`，让本地 MySQL 与变量新代码保持一致。
-  - 继续实现步骤 24、25，把数组分组、行数调整和数组项增删改接上。
-  - 页面侧可继续补一轮真实点击验收，重点覆盖变量分组创建、变量新增/移动/删除，以及此前 M3 的素材与 Spine 写链路。
+  - 执行数据库迁移 `server/migrations/0009_step24_arrays.sql`，让本地 MySQL 与数组新代码保持一致。
+  - 继续实现步骤 26、27，把商品与防作弊条件写接口接上。
+  - 页面侧可继续补一轮真实点击验收，重点覆盖数组创建、行数调整、数组项增删改，以及此前 M3 的素材与 Spine 写链路。
+
+### 2026-12-16 24. 完成步骤 24 的数组定义查询、创建、删除与行数调整
+
+- 对应实施步骤：24
+- 存储层变更：
+  - `server/internal/storage/store.go` 新增数组模型与接口：
+    - `ArrayGroup`
+    - `ArrayItem`
+    - `ListArrayGroups`
+    - `CreateArrayGroup`
+    - `ModifyArrayGroup`
+    - `DeleteArrayGroup`
+  - `server/internal/storage/memory/store.go` 新增内存态数组定义样本与配置修改能力：
+    - 按作品、数组类型维护数组定义列表
+    - 缩减 `maxCount` 时裁剪尾部数组项
+  - `server/internal/storage/mysql/store.go` 新增 MySQL 数组定义读写：
+    - 查询按 `sort_order` 返回数组与 children
+    - 修改数组配置时保存 `valueType` 和 `maxCount`
+    - 缩容后会同步删除越界数组项并重排剩余项顺序
+- HTTP 接口变更：
+  - 新增路由与 handler：
+    - `GET /array/queryList`
+    - `POST /array/createArray`
+    - `POST /array/modifyArray`
+    - `DELETE /array/delArray`
+- 契约实现要点：
+  - `array/queryList` 按前端约定返回 **JSON 字符串**
+  - `createArray` 兼容前端 body 中的字符串 `"1"`、`"2"`
+  - `modifyArray` 按页面约束校验 `maxCount` 在 `1~50`
+- 数据库迁移：
+  - 新增 `server/migrations/0009_step24_arrays.sql`
+  - 新表：
+    - `editor_arrays`
+    - `editor_array_items`
+- 测试补充：
+  - `server/internal/httpapi/server_test.go` 新增覆盖：
+    - 普通数组查询
+    - 新建数组
+    - 调整数组类型与最大行数
+    - 删除整个数组
+
+### 2026-12-16 25. 完成步骤 25 的数组项创建、编辑与删除
+
+- 对应实施步骤：25
+- 存储层变更：
+  - `server/internal/storage/store.go` 新增数组项写接口：
+    - `CreateArrayItem`
+    - `UpdateArrayItem`
+    - `DeleteArrayItem`
+  - `server/internal/storage/mysql/store.go` 中数组项写链路已支持：
+    - 新增数组项时按目标数组顺序追加
+    - 删除数组项后会重新压实 `sort_order`
+    - 缩容与删除中间项组合发生时，剩余项顺序仍按前端下标语义连续
+  - `server/internal/storage/memory/store.go` 已补齐对应内存实现，供 `httptest` 使用
+- HTTP 接口变更：
+  - 新增路由与 handler：
+    - `POST /array/createItem`
+    - `POST /array/editVar`
+    - `DELETE /array/delVar`
+- 契约实现要点：
+  - `createItem` 根据 `catalogId` 定位父数组，并校验前端传入的 `type`
+  - `editVar` 沿用前端现有命名，消费数组项的值、备注和类型字段
+  - `delVar` 延续前端最小字段协议，仅传数组项 ID
+- 测试补充：
+  - `server/internal/httpapi/server_test.go` 新增数组闭环用例，覆盖：
+    - 新建数组
+    - 新增数组项
+    - 编辑数组项
+    - 删除中间前项后保持顺序
+    - 缩减行数后裁剪尾部数组项
+    - 删除整个数组
+- 验证结果：
+  - `"/Users/mengdongpeng/.local/toolchains/go-1.27.5/bin/go" test ./...` 已通过
 
 ### 2026-12-16 22. 完成步骤 22 的变量分组查询与管理
 

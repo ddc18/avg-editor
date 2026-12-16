@@ -20,6 +20,7 @@ type Store struct {
 	contents    map[string]SeedContent                     // 按节点 ID 索引的详情内容
 	documents   map[string]map[string]string               // 按作品和文档类型索引的作品级文档
 	variableMap map[string]map[int][]storage.VariableGroup // 按作品和变量类型索引的变量分组
+	arrayMap    map[string]map[int][]storage.ArrayGroup    // 按作品和数组类型索引的数组定义
 	resources   map[string][]SeedResourceGroup             // 按作品索引的资源分组样本
 	lookup      map[string]SeedResourceInfo                // 按资源 ID 或 spineId 索引的资源详情
 	spines      map[string]storage.SpineBundle             // 按 Spine 组 ID 索引的组装结果
@@ -36,6 +37,7 @@ type Seed struct {
 	Contents    map[string]SeedContent                     // 节点详情样本
 	Documents   map[string]map[string]string               // 作品级文档样本
 	Variables   map[string]map[int][]storage.VariableGroup // 变量分组样本
+	Arrays      map[string]map[int][]storage.ArrayGroup    // 数组定义样本
 	Resources   map[string][]SeedResourceGroup             // 资源分组样本
 	Lookup      map[string]SeedResourceInfo                // 资源详情样本
 	Spines      map[string]storage.SpineBundle             // Spine 组装样本
@@ -79,6 +81,7 @@ func NewStore(seed Seed) *Store {
 		contents:    seed.Contents,
 		documents:   seed.Documents,
 		variableMap: seed.Variables,
+		arrayMap:    seed.Arrays,
 		resources:   seed.Resources,
 		lookup:      seed.Lookup,
 		spines:      seed.Spines,
@@ -653,6 +656,133 @@ func (s *Store) DeleteVariable(_ context.Context, variableID string) error {
 	return nil
 }
 
+// ListArrayGroups 返回指定作品和类型下的数组定义列表。
+func (s *Store) ListArrayGroups(ctx context.Context, gameID string, arrayType int) ([]storage.ArrayGroup, error) {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return nil, err
+	}
+
+	groups := s.ensureArrayGroups(gameID, arrayType) // 当前作品与类型下的数组定义
+	return cloneArrayGroups(groups), nil
+}
+
+// CreateArrayGroup 新增一个数组定义；同名数组按幂等处理。
+func (s *Store) CreateArrayGroup(ctx context.Context, gameID string, arrayType int, name string) error {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return err
+	}
+
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return fmt.Errorf("missing array name")
+	}
+
+	groups := s.ensureArrayGroups(gameID, arrayType) // 当前作品与类型下的数组定义
+	for _, group := range groups {
+		if group.Label == name {
+			return nil // 已存在同名数组时保持幂等
+		}
+	}
+
+	arrayID := "array-" + strconv.FormatUint(atomic.AddUint64(&s.nextNodeID, 1), 10) // 新数组 ID
+	s.arrayMap[gameID][arrayType] = append(groups, storage.ArrayGroup{
+		ID:        arrayID,
+		Label:     name,
+		ValueType: 1,
+		MaxCount:  1,
+		Children:  []storage.ArrayItem{},
+	})
+	return nil
+}
+
+// ModifyArrayGroup 修改数组配置，并在缩容时裁剪尾部数组项。
+func (s *Store) ModifyArrayGroup(_ context.Context, arrayID string, valueType int, maxCount int) error {
+	gameID, arrayType, groupIndex := s.findArrayGroup(arrayID) // 命中的数组位置
+	if groupIndex < 0 {
+		return fmt.Errorf("array %s not found", arrayID)
+	}
+	if maxCount < 1 || maxCount > 50 {
+		return fmt.Errorf("invalid maxCount %d", maxCount)
+	}
+
+	group := s.arrayMap[gameID][arrayType][groupIndex] // 当前命中的数组定义
+	group.ValueType = valueType
+	group.MaxCount = maxCount
+	if len(group.Children) > maxCount {
+		group.Children = append([]storage.ArrayItem(nil), group.Children[:maxCount]...) // 缩容时裁剪尾部数组项
+	}
+	s.arrayMap[gameID][arrayType][groupIndex] = group
+	return nil
+}
+
+// DeleteArrayGroup 删除整个数组定义及其项。
+func (s *Store) DeleteArrayGroup(_ context.Context, arrayID string) error {
+	gameID, arrayType, groupIndex := s.findArrayGroup(arrayID) // 命中的数组位置
+	if groupIndex < 0 {
+		return fmt.Errorf("array %s not found", arrayID)
+	}
+
+	s.arrayMap[gameID][arrayType] = append(
+		s.arrayMap[gameID][arrayType][:groupIndex],
+		s.arrayMap[gameID][arrayType][groupIndex+1:]...,
+	)
+	return nil
+}
+
+// CreateArrayItem 新增一条数组项记录。
+func (s *Store) CreateArrayItem(_ context.Context, arrayType int, item storage.ArrayItem) (string, error) {
+	gameID, resolvedType, groupIndex := s.findArrayGroup(item.CatalogID) // 命中的数组位置
+	if groupIndex < 0 {
+		return "", fmt.Errorf("array %s not found", item.CatalogID)
+	}
+	if resolvedType != arrayType {
+		return "", fmt.Errorf("array %s does not match type %d", item.CatalogID, arrayType)
+	}
+
+	group := s.arrayMap[gameID][arrayType][groupIndex] // 当前数组定义
+	if len(group.Children) >= group.MaxCount {
+		return "", fmt.Errorf("array %s exceeds maxCount %d", item.CatalogID, group.MaxCount)
+	}
+
+	itemID := "array-item-" + strconv.FormatUint(atomic.AddUint64(&s.nextNodeID, 1), 10) // 新数组项 ID
+	item.ID = itemID
+	s.arrayMap[gameID][arrayType][groupIndex].Children = append(group.Children, item)
+	return itemID, nil
+}
+
+// UpdateArrayItem 更新一条数组项记录。
+func (s *Store) UpdateArrayItem(_ context.Context, item storage.ArrayItem) error {
+	gameID, arrayType, groupIndex, itemIndex := s.findArrayItem(item.ID) // 命中的数组项位置
+	if itemIndex < 0 {
+		return fmt.Errorf("array item %s not found", item.ID)
+	}
+
+	group := s.arrayMap[gameID][arrayType][groupIndex] // 当前数组定义
+	if strings.TrimSpace(item.CatalogID) == "" {
+		item.CatalogID = group.ID
+	}
+	if item.CatalogID != group.ID {
+		return fmt.Errorf("array item %s cannot move across arrays", item.ID)
+	}
+
+	s.arrayMap[gameID][arrayType][groupIndex].Children[itemIndex] = item
+	return nil
+}
+
+// DeleteArrayItem 删除一条数组项记录。
+func (s *Store) DeleteArrayItem(_ context.Context, itemID string) error {
+	gameID, arrayType, groupIndex, itemIndex := s.findArrayItem(itemID) // 命中的数组项位置
+	if itemIndex < 0 {
+		return fmt.Errorf("array item %s not found", itemID)
+	}
+
+	s.arrayMap[gameID][arrayType][groupIndex].Children = append(
+		s.arrayMap[gameID][arrayType][groupIndex].Children[:itemIndex],
+		s.arrayMap[gameID][arrayType][groupIndex].Children[itemIndex+1:]...,
+	)
+	return nil
+}
+
 // ListResourceGroups 返回指定类型的资源分组列表。
 func (s *Store) ListResourceGroups(ctx context.Context, gameID string, resourceType int) ([]storage.ResourceGroup, error) {
 	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
@@ -1186,6 +1316,70 @@ func cloneVariableGroups(groups []storage.VariableGroup) []storage.VariableGroup
 			ID:       group.ID,
 			Label:    group.Label,
 			Children: children,
+		})
+	}
+
+	return cloned
+}
+
+// ensureArrayGroups 确保指定作品和类型下至少有一个数组定义切片。
+func (s *Store) ensureArrayGroups(gameID string, arrayType int) []storage.ArrayGroup {
+	if s.arrayMap == nil {
+		s.arrayMap = map[string]map[int][]storage.ArrayGroup{} // 兜底初始化数组定义字典
+	}
+	if s.arrayMap[gameID] == nil {
+		s.arrayMap[gameID] = map[int][]storage.ArrayGroup{}
+	}
+	if s.arrayMap[gameID][arrayType] == nil {
+		s.arrayMap[gameID][arrayType] = []storage.ArrayGroup{}
+	}
+
+	return s.arrayMap[gameID][arrayType]
+}
+
+// findArrayGroup 返回指定数组 ID 的作品、类型和下标。
+func (s *Store) findArrayGroup(arrayID string) (string, int, int) {
+	for gameID, groupsByType := range s.arrayMap {
+		for arrayType, groups := range groupsByType {
+			for groupIndex, group := range groups {
+				if group.ID == arrayID {
+					return gameID, arrayType, groupIndex
+				}
+			}
+		}
+	}
+
+	return "", 0, -1
+}
+
+// findArrayItem 返回指定数组项 ID 的作品、类型、数组下标和项下标。
+func (s *Store) findArrayItem(itemID string) (string, int, int, int) {
+	for gameID, groupsByType := range s.arrayMap {
+		for arrayType, groups := range groupsByType {
+			for groupIndex, group := range groups {
+				for itemIndex, item := range group.Children {
+					if item.ID == itemID {
+						return gameID, arrayType, groupIndex, itemIndex
+					}
+				}
+			}
+		}
+	}
+
+	return "", 0, -1, -1
+}
+
+// cloneArrayGroups 深拷贝数组定义，避免测试读接口直接改动内存样本。
+func cloneArrayGroups(groups []storage.ArrayGroup) []storage.ArrayGroup {
+	cloned := make([]storage.ArrayGroup, 0, len(groups)) // 深拷贝后的数组定义
+	for _, group := range groups {
+		children := append([]storage.ArrayItem(nil), group.Children...) // 数组项副本
+		cloned = append(cloned, storage.ArrayGroup{
+			ID:        group.ID,
+			Label:     group.Label,
+			ValueType: group.ValueType,
+			MaxCount:  group.MaxCount,
+			Children:  children,
 		})
 	}
 

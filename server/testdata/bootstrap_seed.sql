@@ -218,6 +218,126 @@ ON DUPLICATE KEY UPDATE
     flag = VALUES(flag),
     sort_order = VALUES(sort_order);
 
+INSERT INTO editor_arrays (
+    array_id,
+    game_external_id,
+    array_type,
+    name,
+    value_type,
+    max_count,
+    sort_order
+) VALUES (
+    'array-normal-scores-1001',
+    1001,
+    1,
+    'scores',
+    1,
+    3,
+    0
+), (
+    'array-normal-lines-1001',
+    1001,
+    1,
+    'dialogLines',
+    2,
+    2,
+    1
+), (
+    'array-perm-badge-1001',
+    1001,
+    2,
+    'badges',
+    1,
+    2,
+    0
+)
+ON DUPLICATE KEY UPDATE
+    game_external_id = VALUES(game_external_id),
+    array_type = VALUES(array_type),
+    name = VALUES(name),
+    value_type = VALUES(value_type),
+    max_count = VALUES(max_count),
+    sort_order = VALUES(sort_order);
+
+INSERT INTO editor_array_items (
+    item_id,
+    game_external_id,
+    array_type,
+    array_id,
+    number_value,
+    rand_max,
+    rand_min,
+    string_value,
+    comment,
+    value_type,
+    flag,
+    sort_order
+) VALUES (
+    'array-item-scores-1',
+    1001,
+    1,
+    'array-normal-scores-1001',
+    10,
+    0,
+    0,
+    '',
+    '第一关分数',
+    1,
+    0,
+    0
+), (
+    'array-item-scores-2',
+    1001,
+    1,
+    'array-normal-scores-1001',
+    0,
+    20,
+    5,
+    '',
+    '第二关随机分数',
+    1,
+    1,
+    1
+), (
+    'array-item-lines-1',
+    1001,
+    1,
+    'array-normal-lines-1001',
+    0,
+    0,
+    0,
+    '你好',
+    '第一句台词',
+    2,
+    0,
+    0
+), (
+    'array-item-badges-1',
+    1001,
+    2,
+    'array-perm-badge-1001',
+    1,
+    0,
+    0,
+    '',
+    '永久徽章',
+    1,
+    0,
+    0
+)
+ON DUPLICATE KEY UPDATE
+    game_external_id = VALUES(game_external_id),
+    array_type = VALUES(array_type),
+    array_id = VALUES(array_id),
+    number_value = VALUES(number_value),
+    rand_max = VALUES(rand_max),
+    rand_min = VALUES(rand_min),
+    string_value = VALUES(string_value),
+    comment = VALUES(comment),
+    value_type = VALUES(value_type),
+    flag = VALUES(flag),
+    sort_order = VALUES(sort_order);
+
 INSERT INTO editor_resources (
     resource_id,
     game_external_id,

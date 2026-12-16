@@ -139,6 +139,28 @@ type Variable struct {
 	Flag        int    `json:"flag"`        // 0 固定、1 随机
 }
 
+// ArrayGroup 表示数组管理页与选择器共用的一组数组定义。
+type ArrayGroup struct {
+	ID        string      `json:"id"`        // 数组 ID
+	Label     string      `json:"label"`     // 数组名
+	ValueType int         `json:"valueType"` // 数组配置类型，1 数值、2 字符串
+	MaxCount  int         `json:"maxCount"`  // 数组最大行数
+	Children  []ArrayItem `json:"children"`  // 当前数组下的已保存项
+}
+
+// ArrayItem 表示数组中的一条元素记录。
+type ArrayItem struct {
+	CatalogID   string `json:"catalogId"`   // 所属数组 ID
+	ID          string `json:"id"`          // 数组项 ID
+	NumberValue int    `json:"numberValue"` // 固定数值
+	RandMax     int    `json:"randMax"`     // 随机最大值
+	RandMin     int    `json:"randMin"`     // 随机最小值
+	StringValue string `json:"stringValue"` // 字符串值
+	Comment     string `json:"comment"`     // 备注
+	ValueType   int    `json:"valueType"`   // 1 数值、2 字符串
+	Flag        int    `json:"flag"`        // 0 固定、1 随机
+}
+
 // SystemVariableGroups 返回当前前端可见的系统变量分组。
 func SystemVariableGroups() []VariableGroup {
 	return []VariableGroup{
@@ -223,4 +245,11 @@ type BootstrapStore interface {
 	UpdateVariable(ctx context.Context, item Variable, toCatalogID string) error
 	MoveVariable(ctx context.Context, variableID string, toCatalogID string) error
 	DeleteVariable(ctx context.Context, variableID string) error
+	ListArrayGroups(ctx context.Context, gameID string, arrayType int) ([]ArrayGroup, error)
+	CreateArrayGroup(ctx context.Context, gameID string, arrayType int, name string) error
+	ModifyArrayGroup(ctx context.Context, arrayID string, valueType int, maxCount int) error
+	DeleteArrayGroup(ctx context.Context, arrayID string) error
+	CreateArrayItem(ctx context.Context, arrayType int, item ArrayItem) (string, error)
+	UpdateArrayItem(ctx context.Context, item ArrayItem) error
+	DeleteArrayItem(ctx context.Context, itemID string) error
 }

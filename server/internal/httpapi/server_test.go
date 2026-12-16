@@ -1047,6 +1047,150 @@ func TestVariableCatalogAndItemLifecycle(t *testing.T) {
 	}
 }
 
+// TestArrayQueryListReturnsJSONString 验证数组定义按 JSON 字符串返回。
+func TestArrayQueryListReturnsJSONString(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	req := httptest.NewRequest(http.MethodGet, "/array/queryList?gameId=1001&type=1", nil)
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("unexpected status code: got %d want %d", recorder.Code, http.StatusOK)
+	}
+
+	groupMap := mustArrayGroupMap(t, recorder.Body.Bytes())
+	if len(groupMap) != 2 {
+		t.Fatalf("unexpected array group count: got %d want %d", len(groupMap), 2)
+	}
+	if groupMap["scores"].MaxCount != 3 || len(groupMap["scores"].Children) != 2 {
+		t.Fatalf("unexpected scores array payload: %#v", groupMap["scores"])
+	}
+}
+
+// TestArrayGroupAndItemLifecycle 验证步骤 24 和 25 的数组定义与数组项写链路。
+func TestArrayGroupAndItemLifecycle(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	createArrayReq := newJSONRequest(t, http.MethodPost, "/array/createArray", map[string]any{
+		"gameId": "1001",
+		"type":   "1",
+		"name":   "battleLog",
+	})
+	createArrayRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(createArrayRecorder, createArrayReq)
+	assertSuccessEnvelope(t, createArrayRecorder, "create array")
+
+	queryRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(queryRecorder, httptest.NewRequest(http.MethodGet, "/array/queryList?gameId=1001&type=1", nil))
+	groupMap := mustArrayGroupMap(t, queryRecorder.Body.Bytes())
+	battleLog, ok := groupMap["battleLog"]
+	if !ok || battleLog.ID == "" {
+		t.Fatalf("expected battleLog array to be created: %#v", groupMap)
+	}
+
+	createItemReq1 := newJSONRequest(t, http.MethodPost, "/array/createItem", map[string]any{
+		"type":        "1",
+		"catalogId":   battleLog.ID,
+		"numberValue": 12,
+		"randMax":     0,
+		"randMin":     0,
+		"stringValue": "",
+		"comment":     "首条战斗记录",
+		"valueType":   1,
+		"flag":        0,
+	})
+	createItemRecorder1 := httptest.NewRecorder()
+	server.Handler().ServeHTTP(createItemRecorder1, createItemReq1)
+	assertSuccessEnvelope(t, createItemRecorder1, "create first array item")
+
+	modifyReqExpand := newJSONRequest(t, http.MethodPost, "/array/modifyArray", map[string]any{
+		"catalogId": battleLog.ID,
+		"valueType": 2,
+		"maxCount":  3,
+	})
+	modifyRecorderExpand := httptest.NewRecorder()
+	server.Handler().ServeHTTP(modifyRecorderExpand, modifyReqExpand)
+	assertSuccessEnvelope(t, modifyRecorderExpand, "expand array maxCount")
+
+	createItemReq2 := newJSONRequest(t, http.MethodPost, "/array/createItem", map[string]any{
+		"type":        "1",
+		"catalogId":   battleLog.ID,
+		"numberValue": 0,
+		"randMax":     0,
+		"randMin":     0,
+		"stringValue": "第二条",
+		"comment":     "第二条战斗记录",
+		"valueType":   2,
+		"flag":        0,
+	})
+	createItemRecorder2 := httptest.NewRecorder()
+	server.Handler().ServeHTTP(createItemRecorder2, createItemReq2)
+	assertSuccessEnvelope(t, createItemRecorder2, "create second array item")
+
+	queryAfterCreate := httptest.NewRecorder()
+	server.Handler().ServeHTTP(queryAfterCreate, httptest.NewRequest(http.MethodGet, "/array/queryList?gameId=1001&type=1", nil))
+	groupMap = mustArrayGroupMap(t, queryAfterCreate.Body.Bytes())
+	battleLog = groupMap["battleLog"]
+	if battleLog.ValueType != 2 || battleLog.MaxCount != 3 || len(battleLog.Children) != 2 {
+		t.Fatalf("unexpected battleLog config after create: %#v", battleLog)
+	}
+
+	secondItem := battleLog.Children[1] // 待编辑和删除的数组项
+	editItemReq := newJSONRequest(t, http.MethodPost, "/array/editVar", map[string]any{
+		"id":          secondItem.ID,
+		"catalogId":   battleLog.ID,
+		"numberValue": 0,
+		"randMax":     0,
+		"randMin":     0,
+		"stringValue": "已修改第二条",
+		"comment":     "更新后的战斗记录",
+		"valueType":   2,
+		"flag":        0,
+	})
+	editItemRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(editItemRecorder, editItemReq)
+	assertSuccessEnvelope(t, editItemRecorder, "edit array item")
+
+	deleteFirstItemRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(deleteFirstItemRecorder, httptest.NewRequest(http.MethodDelete, "/array/delVar?id="+url.QueryEscape(battleLog.Children[0].ID), nil))
+	assertSuccessEnvelope(t, deleteFirstItemRecorder, "delete first array item")
+
+	modifyReqShrink := newJSONRequest(t, http.MethodPost, "/array/modifyArray", map[string]any{
+		"catalogId": battleLog.ID,
+		"valueType": 2,
+		"maxCount":  1,
+	})
+	modifyRecorderShrink := httptest.NewRecorder()
+	server.Handler().ServeHTTP(modifyRecorderShrink, modifyReqShrink)
+	assertSuccessEnvelope(t, modifyRecorderShrink, "shrink array maxCount")
+
+	finalQueryRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(finalQueryRecorder, httptest.NewRequest(http.MethodGet, "/array/queryList?gameId=1001&type=1", nil))
+	groupMap = mustArrayGroupMap(t, finalQueryRecorder.Body.Bytes())
+	battleLog = groupMap["battleLog"]
+	if battleLog.MaxCount != 1 || len(battleLog.Children) != 1 {
+		t.Fatalf("expected battleLog to keep one item after shrink: %#v", battleLog)
+	}
+	if battleLog.Children[0].StringValue != "已修改第二条" || battleLog.Children[0].Comment != "更新后的战斗记录" {
+		t.Fatalf("unexpected remaining array item after shrink: %#v", battleLog.Children[0])
+	}
+	if _, ok := groupMap["enemyDrops"]; ok {
+		t.Fatalf("expected game 2002 array not to leak into game 1001 payload")
+	}
+
+	deleteArrayRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(deleteArrayRecorder, httptest.NewRequest(http.MethodDelete, "/array/delArray?id="+url.QueryEscape(battleLog.ID), nil))
+	assertSuccessEnvelope(t, deleteArrayRecorder, "delete array")
+
+	queryAfterDelete := httptest.NewRecorder()
+	server.Handler().ServeHTTP(queryAfterDelete, httptest.NewRequest(http.MethodGet, "/array/queryList?gameId=1001&type=1", nil))
+	groupMap = mustArrayGroupMap(t, queryAfterDelete.Body.Bytes())
+	if _, ok := groupMap["battleLog"]; ok {
+		t.Fatalf("expected deleted battleLog array to disappear: %#v", groupMap)
+	}
+}
+
 // TestResourceQueryReturnsJSONString 验证素材列表按 JSON 字符串返回。
 func TestResourceQueryReturnsJSONString(t *testing.T) {
 	server := newTestServer() // 使用固定样本构造测试服务
@@ -2127,6 +2271,55 @@ func newTestServer() *Server {
 				},
 			},
 		},
+		Arrays: map[string]map[int][]storage.ArrayGroup{
+			"1001": {
+				1: {
+					{
+						ID:        "array-normal-scores-1001",
+						Label:     "scores",
+						ValueType: 1,
+						MaxCount:  3,
+						Children: []storage.ArrayItem{
+							{CatalogID: "array-normal-scores-1001", ID: "array-item-scores-1", NumberValue: 10, RandMax: 0, RandMin: 0, StringValue: "", Comment: "第一关分数", ValueType: 1, Flag: 0},
+							{CatalogID: "array-normal-scores-1001", ID: "array-item-scores-2", NumberValue: 0, RandMax: 20, RandMin: 5, StringValue: "", Comment: "第二关随机分数", ValueType: 1, Flag: 1},
+						},
+					},
+					{
+						ID:        "array-normal-lines-1001",
+						Label:     "dialogLines",
+						ValueType: 2,
+						MaxCount:  2,
+						Children: []storage.ArrayItem{
+							{CatalogID: "array-normal-lines-1001", ID: "array-item-lines-1", NumberValue: 0, RandMax: 0, RandMin: 0, StringValue: "你好", Comment: "第一句台词", ValueType: 2, Flag: 0},
+						},
+					},
+				},
+				2: {
+					{
+						ID:        "array-perm-badges-1001",
+						Label:     "badges",
+						ValueType: 1,
+						MaxCount:  2,
+						Children: []storage.ArrayItem{
+							{CatalogID: "array-perm-badges-1001", ID: "array-item-badges-1", NumberValue: 1, RandMax: 0, RandMin: 0, StringValue: "", Comment: "永久徽章", ValueType: 1, Flag: 0},
+						},
+					},
+				},
+			},
+			"2002": {
+				1: {
+					{
+						ID:        "array-normal-other-2002",
+						Label:     "enemyDrops",
+						ValueType: 1,
+						MaxCount:  1,
+						Children: []storage.ArrayItem{
+							{CatalogID: "array-normal-other-2002", ID: "array-item-other-2002", NumberValue: 99, RandMax: 0, RandMin: 0, StringValue: "", Comment: "另一作品数组", ValueType: 1, Flag: 0},
+						},
+					},
+				},
+			},
+		},
 		Resources: map[string][]memory.SeedResourceGroup{
 			"1001": {
 				{
@@ -2349,6 +2542,29 @@ func mustVariableGroupMap(t *testing.T, payload []byte) map[string]storage.Varia
 	mustDecodeJSON(t, []byte(dataString), &groups)
 
 	result := make(map[string]storage.VariableGroup, len(groups)) // 按分组名索引的变量分组
+	for _, group := range groups {
+		result[group.Label] = group
+	}
+
+	return result
+}
+
+// mustArrayGroupMap 把数组定义响应解析为按 label 索引的数组对象。
+func mustArrayGroupMap(t *testing.T, payload []byte) map[string]storage.ArrayGroup {
+	t.Helper()
+
+	var envelope responseEnvelope // 当前数组定义响应
+	mustDecodeJSON(t, payload, &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success array group envelope, got message=%d", envelope.Message)
+	}
+
+	var dataString string // 被字符串包裹的数组定义 JSON
+	mustDecodeJSON(t, envelope.Data, &dataString)
+	var groups []storage.ArrayGroup // 数组定义数组
+	mustDecodeJSON(t, []byte(dataString), &groups)
+
+	result := make(map[string]storage.ArrayGroup, len(groups)) // 按数组名索引的数组定义
 	for _, group := range groups {
 		result[group.Label] = group
 	}
