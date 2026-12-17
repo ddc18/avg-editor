@@ -32,7 +32,8 @@ SELECT
 	game_name,
 	game_traditional_name,
 	game_english_name,
-	game_lang
+	game_lang,
+	owner_user_id
 FROM editor_games
 WHERE external_id = ?
 LIMIT 1
@@ -46,6 +47,7 @@ LIMIT 1
 		&game.GameTraditionalName,
 		&game.GameEnglishName,
 		&game.GameLang,
+		&game.OwnerUserID,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return storage.GameInfo{}, storage.ErrGameNotFound
@@ -2082,6 +2084,12 @@ type arrayItemRecord struct {
 	ArrayID string // 数组项所属数组 ID
 }
 
+type commodityRecord struct {
+	GameID      string // 商品所属作品 ID
+	ProductType int    // 商品所属种类，1 单品，2 礼包
+	BuyNum      int    // 商品当前购买属性
+}
+
 // ensureDefaultVariableCatalog 确保普通变量和永久变量至少存在一个 default 分组。
 func (s *Store) ensureDefaultVariableCatalog(ctx context.Context, gameID string, variableType int) error {
 	if variableType != storage.VariableTypeNormal && variableType != storage.VariableTypePermanent {
@@ -2323,6 +2331,70 @@ WHERE item_id = ?
 	}
 
 	return nil
+}
+
+// nextCommoditySortOrder 返回指定作品和商品种类下下一个可用的排序号。
+func (s *Store) nextCommoditySortOrder(ctx context.Context, gameID string, productType int) (int, error) {
+	const query = `
+SELECT COALESCE(MAX(sort_order), -1) + 1
+FROM editor_commodities
+WHERE game_external_id = ? AND product_type = ?
+`
+
+	var nextSort int // 下一个商品排序号
+	if err := s.db.QueryRowContext(ctx, query, gameID, productType).Scan(&nextSort); err != nil {
+		return 0, err
+	}
+
+	return nextSort, nil
+}
+
+// getCommodity 读取一个商品的所属作品、类型和购买属性。
+func (s *Store) getCommodity(ctx context.Context, commodityID string) (commodityRecord, error) {
+	const query = `
+SELECT game_external_id, product_type, buy_num
+FROM editor_commodities
+WHERE product_id = ?
+LIMIT 1
+`
+
+	var record commodityRecord // 当前命中的商品信息
+	if err := s.db.QueryRowContext(ctx, query, commodityID).Scan(&record.GameID, &record.ProductType, &record.BuyNum); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return commodityRecord{}, fmt.Errorf("commodity %s not found", commodityID)
+		}
+		return commodityRecord{}, err
+	}
+
+	return record, nil
+}
+
+// isCommodityReferenced 判断当前单品是否仍被同作品礼包引用。
+func (s *Store) isCommodityReferenced(ctx context.Context, gameID string, commodityID string) (bool, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT effect_json
+FROM editor_commodities
+WHERE game_external_id = ? AND product_type = 2
+`, gameID)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var effectJSON string // 当前礼包的引用列表 JSON
+		if err := rows.Scan(&effectJSON); err != nil {
+			return false, err
+		}
+		if storage.CommodityBundleReferences(effectJSON, commodityID) {
+			return true, nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+
+	return false, nil
 }
 
 // normalizeCatalogNames 清洗分组名并保持前端传入顺序。
@@ -2643,6 +2715,382 @@ WHERE game_external_id = ?
 	}
 
 	return result, nil
+}
+
+// CreateCommodity 新增一条商品记录。
+func (s *Store) CreateCommodity(ctx context.Context, gameID string, item storage.Commodity) (string, error) {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return "", err
+	}
+
+	commodityID, err := newNodeID()
+	if err != nil {
+		return "", err
+	}
+	nextSort, err := s.nextCommoditySortOrder(ctx, gameID, item.ProductType)
+	if err != nil {
+		return "", err
+	}
+
+	const query = `
+INSERT INTO editor_commodities (
+	product_id,
+	game_external_id,
+	product_type,
+	type,
+	name,
+	price_coins,
+	price_coupons,
+	buy_num,
+	effect_json,
+	sort_order
+)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+`
+
+	_, err = s.db.ExecContext(
+		ctx,
+		query,
+		commodityID,
+		gameID,
+		item.ProductType,
+		item.Type,
+		strings.TrimSpace(item.Name),
+		item.PriceCoins,
+		item.PriceCoupons,
+		item.BuyNum,
+		item.Effect,
+		nextSort,
+	)
+	if err != nil {
+		return "", err
+	}
+
+	return commodityID, nil
+}
+
+// UpdateCommodity 更新一条商品记录，仅覆盖当前前端允许编辑的字段。
+func (s *Store) UpdateCommodity(ctx context.Context, item storage.Commodity) error {
+	item.ID = strings.TrimSpace(item.ID)
+	if item.ID == "" {
+		return fmt.Errorf("missing commodity id")
+	}
+
+	commodityInfo, err := s.getCommodity(ctx, item.ID)
+	if err != nil {
+		return err
+	}
+
+	const query = `
+UPDATE editor_commodities
+SET price_coins = ?, price_coupons = ?, buy_num = ?, effect_json = ?
+WHERE product_id = ?
+`
+
+	buyNum := commodityInfo.BuyNum // 礼包不开放编辑购买属性，沿用原值
+	if commodityInfo.ProductType == 1 {
+		buyNum = item.BuyNum
+	}
+
+	_, err = s.db.ExecContext(ctx, query, item.PriceCoins, item.PriceCoupons, buyNum, item.Effect, item.ID)
+	return err
+}
+
+// DeleteCommodity 删除一条商品记录；单品被礼包引用时返回业务错误。
+func (s *Store) DeleteCommodity(ctx context.Context, gameID string, commodityID string) error {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return err
+	}
+
+	commodityInfo, err := s.getCommodity(ctx, commodityID)
+	if err != nil {
+		return err
+	}
+	if commodityInfo.GameID != gameID {
+		return storage.ErrGameNotFound
+	}
+
+	if commodityInfo.ProductType == 1 {
+		referenced, err := s.isCommodityReferenced(ctx, gameID, commodityID)
+		if err != nil {
+			return err
+		}
+		if referenced {
+			return storage.ErrCommodityReferenced
+		}
+	}
+
+	if _, err := s.db.ExecContext(ctx, `
+DELETE FROM editor_commodities
+WHERE product_id = ? AND game_external_id = ?
+`, commodityID, gameID); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ListTeamMembers 返回作品所有者与全部协作者，所有者固定排在首位。
+func (s *Store) ListTeamMembers(ctx context.Context, gameID string) ([]storage.TeamMember, error) {
+	game, err := s.GetGameInfo(ctx, gameID)
+	if err != nil {
+		return nil, err
+	}
+
+	result := make([]storage.TeamMember, 0, 8)     // 团队成员列表
+	ownerID := strings.TrimSpace(game.OwnerUserID) // 作品所有者，可能为空
+	if ownerID != "" {
+		owner, err := s.getTeamUser(ctx, ownerID)
+		if err != nil {
+			return nil, err
+		}
+		owner.Authority = storage.AuthorityOwner // 所有者固定为 0，不写进成员表
+		result = append(result, owner)
+	}
+
+	const query = `
+SELECT m.user_id, COALESCE(u.name, ''), COALESCE(u.avatar, ''), m.authority
+FROM editor_team_members m
+LEFT JOIN editor_users u ON u.user_id = m.user_id
+WHERE m.game_external_id = ?
+ORDER BY m.authority ASC, m.id ASC
+`
+	rows, err := s.db.QueryContext(ctx, query, gameID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var member storage.TeamMember // 当前协作者
+		if err := rows.Scan(&member.UserID, &member.Name, &member.Avatar, &member.Authority); err != nil {
+			return nil, err
+		}
+		result = append(result, member)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return result, nil
+}
+
+// SearchTeamUsers 按用户 ID 或昵称模糊搜索可添加的用户目录。
+func (s *Store) SearchTeamUsers(ctx context.Context, keyword string) ([]storage.TeamMember, error) {
+	keyword = strings.TrimSpace(keyword)
+	if keyword == "" {
+		return []storage.TeamMember{}, nil
+	}
+
+	const query = `
+SELECT user_id, name, avatar
+FROM editor_users
+WHERE user_id LIKE ? OR name LIKE ?
+ORDER BY id ASC
+LIMIT 50
+`
+
+	pattern := "%" + keyword + "%" // 兼容账号与昵称两种输入
+	rows, err := s.db.QueryContext(ctx, query, pattern, pattern)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	result := make([]storage.TeamMember, 0, 8) // 搜索结果列表
+	for rows.Next() {
+		member := storage.TeamMember{Authority: storage.AuthorityView} // 搜索结果默认给最保守的可查看权限
+		if err := rows.Scan(&member.UserID, &member.Name, &member.Avatar); err != nil {
+			return nil, err
+		}
+		result = append(result, member)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return result, nil
+}
+
+// AddTeamMembers 批量添加协作者，重复添加时更新其权限。
+func (s *Store) AddTeamMembers(ctx context.Context, gameID string, members []storage.TeamMember) error {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return err
+	}
+	if len(members) == 0 {
+		return nil
+	}
+
+	const query = `
+INSERT INTO editor_team_members (game_external_id, user_id, authority)
+VALUES (?, ?, ?)
+ON DUPLICATE KEY UPDATE authority = VALUES(authority)
+`
+	for _, member := range members {
+		userID := strings.TrimSpace(member.UserID) // 前端批量提交时可能带上空项
+		if userID == "" {
+			continue
+		}
+		if _, err := s.db.ExecContext(ctx, query, gameID, userID, member.Authority); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// UpdateTeamMember 修改协作者权限；authority 为 -1 时表示移除该成员。
+func (s *Store) UpdateTeamMember(ctx context.Context, gameID string, userID string, authority int) error {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return err
+	}
+
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return fmt.Errorf("missing team member user id")
+	}
+
+	if authority < 0 { // 前端的移除操作统一传 -1
+		_, err := s.db.ExecContext(ctx, `
+DELETE FROM editor_team_members
+WHERE game_external_id = ? AND user_id = ?
+`, gameID, userID)
+		return err
+	}
+
+	_, err := s.db.ExecContext(ctx, `
+UPDATE editor_team_members
+SET authority = ?
+WHERE game_external_id = ? AND user_id = ?
+`, authority, gameID, userID)
+	return err
+}
+
+// QuitTeam 让当前用户退出作品团队，并释放其遗留占用。
+func (s *Store) QuitTeam(ctx context.Context, gameID string, userID string) error {
+	game, err := s.GetGameInfo(ctx, gameID)
+	if err != nil {
+		return err
+	}
+
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return fmt.Errorf("missing team member user id")
+	}
+	if userID == strings.TrimSpace(game.OwnerUserID) {
+		return nil // 所有者不能退出自己的作品，保持作品始终有主
+	}
+
+	if _, err := s.db.ExecContext(ctx, `
+DELETE FROM editor_team_members
+WHERE game_external_id = ? AND user_id = ?
+`, gameID, userID); err != nil {
+		return err
+	}
+
+	return s.UnlockTeamTopic(ctx, gameID, "", userID) // 退出后不再保留本人占用
+}
+
+// ListTeamLocks 返回作品当前的编辑占用列表。
+func (s *Store) ListTeamLocks(ctx context.Context, gameID string) ([]storage.TeamLock, error) {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return nil, err
+	}
+
+	const query = `
+SELECT l.id, l.topic, l.holder_user_id, COALESCE(u.name, ''), COALESCE(u.avatar, '')
+FROM editor_locks l
+LEFT JOIN editor_users u ON u.user_id = l.holder_user_id
+WHERE l.game_external_id = ?
+ORDER BY l.id ASC
+`
+	rows, err := s.db.QueryContext(ctx, query, gameID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	result := make([]storage.TeamLock, 0, 8) // 占用记录列表
+	for rows.Next() {
+		var lock storage.TeamLock // 当前占用记录
+		var rowID int64           // 自增主键，转成字符串后对齐前端 id 字段
+		if err := rows.Scan(&rowID, &lock.Topic, &lock.UserID, &lock.NickName, &lock.UserAvatar); err != nil {
+			return nil, err
+		}
+		lock.ID = fmt.Sprint(rowID)
+		result = append(result, lock)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return result, nil
+}
+
+// LockTeamTopic 取得指定主题的编辑占用；同一主题保留先到者，后来者不改写记录。
+func (s *Store) LockTeamTopic(ctx context.Context, gameID string, topic string, userID string) error {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return err
+	}
+
+	topic = strings.TrimSpace(topic)
+	userID = strings.TrimSpace(userID)
+	if topic == "" || userID == "" {
+		return nil // 缺少主题或用户时不写入脏记录
+	}
+
+	_, err := s.db.ExecContext(ctx, `
+INSERT INTO editor_locks (game_external_id, topic, holder_user_id)
+VALUES (?, ?, ?)
+ON DUPLICATE KEY UPDATE id = id
+`, gameID, topic, userID)
+	return err
+}
+
+// UnlockTeamTopic 释放指定用户的编辑占用；topic 为空表示释放该用户在本作品下的全部占用。
+func (s *Store) UnlockTeamTopic(ctx context.Context, gameID string, topic string, userID string) error {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return err
+	}
+
+	topic = strings.TrimSpace(topic)
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return fmt.Errorf("missing lock holder user id")
+	}
+
+	if topic == "" {
+		_, err := s.db.ExecContext(ctx, `
+DELETE FROM editor_locks
+WHERE game_external_id = ? AND holder_user_id = ?
+`, gameID, userID)
+		return err
+	}
+
+	_, err := s.db.ExecContext(ctx, `
+DELETE FROM editor_locks
+WHERE game_external_id = ? AND topic = ? AND holder_user_id = ?
+`, gameID, topic, userID)
+	return err
+}
+
+// getTeamUser 从用户目录读取一条展示信息，目录缺失时退化为用户 ID。
+func (s *Store) getTeamUser(ctx context.Context, userID string) (storage.TeamMember, error) {
+	const query = `
+SELECT user_id, name, avatar
+FROM editor_users
+WHERE user_id = ?
+LIMIT 1
+`
+
+	var member storage.TeamMember // 用户目录中的一条记录
+	if err := s.db.QueryRowContext(ctx, query, userID).Scan(&member.UserID, &member.Name, &member.Avatar); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return storage.TeamMember{UserID: userID, Name: userID}, nil // 目录缺失时用 ID 兜底展示
+		}
+		return storage.TeamMember{}, err
+	}
+
+	return member, nil
 }
 
 // newNodeID 生成用于剧情节点的随机字符串 ID。

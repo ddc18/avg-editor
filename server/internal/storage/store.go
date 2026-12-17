@@ -2,12 +2,14 @@ package storage
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 )
 
 var (
 	// ErrGameNotFound 表示请求的作品不存在或当前上下文不可见。
-	ErrGameNotFound = errors.New("game not found")
+	ErrGameNotFound        = errors.New("game not found")
+	ErrCommodityReferenced = errors.New("commodity referenced by bundle")
 )
 
 const (
@@ -23,6 +25,17 @@ const (
 	VariableTypeNormal    = 1 // 普通变量
 	VariableTypePermanent = 2 // 永久变量
 	VariableTypeSystem    = 3 // 系统变量，只读返回
+
+	// 团队权限取值，数字越小权限越高，与前端身份下拉保持一致。
+	AuthorityOwner  = 0 // 所有者
+	AuthorityManage = 1 // 可管理
+	AuthorityEdit   = 2 // 可编辑
+	AuthorityView   = 3 // 可查看
+
+	// 编辑占用主题，取值与前端 team/unlock 的 topic 参数一致。
+	TeamTopicVariable  = "var"       // 变量数据主题
+	TeamTopicArray     = "array"     // 数组数据主题
+	TeamTopicCommodity = "commodity" // 商品数据主题
 )
 
 // GameInfo 对应编辑器首屏读取的作品基础信息。
@@ -33,6 +46,24 @@ type GameInfo struct {
 	GameTraditionalName string `json:"gameTraditionalName"` // 繁体名称
 	GameEnglishName     string `json:"gameEnglishName"`     // 英文名称
 	GameLang            string `json:"gameLang"`            // 默认语言
+	OwnerUserID         string `json:"-"`                   // 作品所有者，仅供团队逻辑内部使用，不参与首屏序列化
+}
+
+// TeamMember 表示团队成员列表或用户搜索结果中的一条记录。
+type TeamMember struct {
+	UserID    string `json:"userId"`    // 用户 ID
+	Name      string `json:"name"`      // 用户昵称
+	Avatar    string `json:"avatar"`    // 用户头像地址
+	Authority int    `json:"authority"` // 0 所有者、1 可管理、2 可编辑、3 可查看
+}
+
+// TeamLock 表示一条编辑占用记录，字段名对齐前端 actionSlice 的消费方式。
+type TeamLock struct {
+	ID         string `json:"id"`         // 占用记录 ID
+	UserID     string `json:"userId"`     // 当前持有人
+	NickName   string `json:"nickName"`   // 持有人昵称
+	UserAvatar string `json:"userAvatar"` // 持有人头像地址
+	Topic      string `json:"topic"`      // 占用主题，如 var、array、commodity
 }
 
 // TeamLogin 表示当前用户进入作品后的团队身份。
@@ -197,6 +228,26 @@ func SystemVariableGroups() []VariableGroup {
 	}
 }
 
+// CommodityBundleReferences 判断礼包 effect JSON 是否引用了指定单品 ID。
+func CommodityBundleReferences(effectJSON string, commodityID string) bool {
+	type bundleEffectItem struct {
+		ID string `json:"id"` // 礼包内引用的单品 ID
+	}
+
+	var items []bundleEffectItem // 礼包 effect 中的单品引用列表
+	if err := json.Unmarshal([]byte(effectJSON), &items); err != nil {
+		return false
+	}
+
+	for _, item := range items {
+		if item.ID == commodityID {
+			return true
+		}
+	}
+
+	return false
+}
+
 // BootstrapStore 只包含当前已接通接口所需的最小读写能力。
 type BootstrapStore interface {
 	GetGameInfo(ctx context.Context, gameID string) (GameInfo, error)
@@ -252,4 +303,15 @@ type BootstrapStore interface {
 	CreateArrayItem(ctx context.Context, arrayType int, item ArrayItem) (string, error)
 	UpdateArrayItem(ctx context.Context, item ArrayItem) error
 	DeleteArrayItem(ctx context.Context, itemID string) error
+	CreateCommodity(ctx context.Context, gameID string, item Commodity) (string, error)
+	UpdateCommodity(ctx context.Context, item Commodity) error
+	DeleteCommodity(ctx context.Context, gameID string, commodityID string) error
+	ListTeamMembers(ctx context.Context, gameID string) ([]TeamMember, error)
+	SearchTeamUsers(ctx context.Context, keyword string) ([]TeamMember, error)
+	AddTeamMembers(ctx context.Context, gameID string, members []TeamMember) error
+	UpdateTeamMember(ctx context.Context, gameID string, userID string, authority int) error
+	QuitTeam(ctx context.Context, gameID string, userID string) error
+	ListTeamLocks(ctx context.Context, gameID string) ([]TeamLock, error)
+	LockTeamTopic(ctx context.Context, gameID string, topic string, userID string) error
+	UnlockTeamTopic(ctx context.Context, gameID string, topic string, userID string) error
 }

@@ -13,8 +13,9 @@ import (
 )
 
 const (
-	messageNotOwner  = 1006             // 前端已消费的“非作品所有者”业务码
-	defaultUploadDir = ".local/uploads" // 本地联调时保存直传文件的默认目录
+	messageNotOwner          = 1006             // 前端已消费的“非作品所有者”业务码
+	messageCommodityInBundle = 2001             // 商品已被礼包引用的业务码
+	defaultUploadDir         = ".local/uploads" // 本地联调时保存直传文件的默认目录
 )
 
 // Server 聚合首批接口所需的最小依赖。
@@ -72,6 +73,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /font/queryList", s.handleFontQueryList)
 	mux.HandleFunc("GET /team/action", s.handleTeamAction)
 	mux.HandleFunc("POST /team/unlock", s.handleTeamUnlock)
+	mux.HandleFunc("GET /team/info", s.handleTeamInfo)
+	mux.HandleFunc("GET /team/search", s.handleTeamSearch)
+	mux.HandleFunc("POST /team/add", s.handleTeamAdd)
+	mux.HandleFunc("POST /team/edit", s.handleTeamEdit)
+	mux.HandleFunc("POST /team/quit", s.handleTeamQuit)
 	mux.HandleFunc("GET /ui/queryList", s.handleUIQueryList)
 	mux.HandleFunc("GET /code/queryList", s.handleCodeQueryList)
 	mux.HandleFunc("GET /story/queryList", s.handleStoryQueryList)
@@ -93,6 +99,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /favor/add", s.handleFavorAdd)
 	mux.HandleFunc("DELETE /favor/del", s.handleFavorDelete)
 	mux.HandleFunc("GET /cheat/query", s.handleCheatQuery)
+	mux.HandleFunc("POST /cheat/edit", s.handleCheatEdit)
 	mux.HandleFunc("GET /i18n/query", s.handleI18nQuery)
 	mux.HandleFunc("POST /i18n/edit", s.handleI18nEdit)
 	mux.HandleFunc("GET /resource/query", s.handleResourceQuery)
@@ -126,6 +133,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /file/upload/{ticket}", s.handleFileUpload)
 	mux.HandleFunc("GET /file/content/{resourceID}/{name}", s.handleFileContent)
 	mux.HandleFunc("GET /commodity/queryList", s.handleCommodityQueryList)
+	mux.HandleFunc("POST /commodity/create", s.handleCommodityCreate)
+	mux.HandleFunc("POST /commodity/edit", s.handleCommodityEdit)
+	mux.HandleFunc("DELETE /commodity/del", s.handleCommodityDelete)
 	mux.HandleFunc("POST /code/create", s.handleCodeCreate)
 	mux.HandleFunc("POST /code/editList", s.handleCodeEditList)
 	mux.HandleFunc("POST /code/edit", s.handleCodeEdit)
@@ -197,6 +207,10 @@ func mapStoreError(w http.ResponseWriter, err error, logger *log.Logger) bool {
 	}
 	if errors.Is(err, storage.ErrGameNotFound) {
 		writeBusinessError(w, messageNotOwner)
+		return true
+	}
+	if errors.Is(err, storage.ErrCommodityReferenced) {
+		writeBusinessError(w, messageCommodityInBundle)
 		return true
 	}
 

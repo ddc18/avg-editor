@@ -67,6 +67,13 @@ func (s *Server) handleVariableQueryList(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	// 步骤29：读取变量主题即视为开始编辑，自动登记当前用户的占用。
+	if userID := currentUserID(r); userID != "" {
+		if err := s.store.LockTeamTopic(r.Context(), gameID, storage.TeamTopicVariable, userID); mapStoreError(w, err, s.logger) {
+			return
+		}
+	}
+
 	data, err := s.store.ListVariableGroups(r.Context(), gameID, variableType)
 	if mapStoreError(w, err, s.logger) {
 		return

@@ -4,12 +4,132 @@
 
 ## 当前状态
 
-- 当前目标：在已完成 M3 素材链路、M4 变量链路和数组链路基础上，继续推进商品与条件接口，并补强页面级真实点击验收。
-- 当前阶段：已完成步骤 13、14、15、16、17、18、19、20、21、22、23、24、25；函数写链路、UI 写链路、设置/多语言/常用组件写链路、剧情查找替换、普通文件签名直传、素材目录/多语言建组/改名/移动/删除、Spine 组装与回读，以及变量分组/变量值、数组定义/数组项的查询与写入链路已经接通。
+- 当前目标：在已完成 M3 素材链路和 M4 全量玩法数据链路基础上，继续推进团队协作接口，并补强页面级真实点击验收。
+- 当前阶段：已完成步骤 13–29；函数写链路、UI 写链路、设置/多语言/常用组件写链路、剧情查找替换、普通文件签名直传、素材目录/多语言建组/改名/移动/删除、Spine 组装与回读、变量/数组/商品/防作弊条件查询写入链路，以及成员管理、编辑占用与解锁规则已经接通。
 - 下一步：
-  - 执行数据库迁移 `server/migrations/0009_step24_arrays.sql`，让本地 MySQL 与数组新代码保持一致。
-  - 继续实现步骤 26、27，把商品与防作弊条件写接口接上。
-  - 页面侧可继续补一轮真实点击验收，重点覆盖数组创建、行数调整、数组项增删改，以及此前 M3 的素材与 Spine 写链路。
+  - 继续实现步骤 30，把 SockJS/STOMP 实时协作接上，并做双浏览器验收。
+  - 页面侧可继续补一轮真实点击验收，重点覆盖商品创建/删除、防作弊条件保存、成员管理，以及此前 M3/M4 的素材、变量和数组写链路。
+  - 若要进入真实本地联调，还需补做商品、防作弊与成员页面的浏览器级验收。
+
+### 2026-12-17 28. 完成步骤 28 的成员列表、搜索、添加、改权与退出
+
+- 对应实施步骤：28
+- 存储层变更：
+  - `server/internal/storage/store.go` 新增团队模型与权限常量：
+    - `AuthorityOwner/AuthorityManage/AuthorityEdit/AuthorityView`（0/1/2/3，数字越小权限越高）
+    - `TeamMember`（`userId/name/avatar/authority`）
+    - `GameInfo.OwnerUserID`（`json:"-"`，仅团队逻辑内部使用）
+    - 接口方法 `ListTeamMembers`、`SearchTeamUsers`、`AddTeamMembers`、`UpdateTeamMember`、`QuitTeam`
+  - `server/internal/storage/mysql/store.go` 补齐 MySQL 实现：
+    - 所有者取自 `editor_games.owner_user_id`，成员列表动态补 `authority=0` 的首行
+    - 搜索按 `editor_users` 的 `user_id`/`name` 模糊匹配，`LIMIT 50`
+    - 添加用 `INSERT ... ON DUPLICATE KEY UPDATE authority` 幂等处理重复添加
+    - `authority=-1` 表示移除；退出会联动释放本人占用
+  - `server/internal/storage/memory/store.go` 补齐与 MySQL 语义一致的内存实现
+- 新增迁移：
+  - `server/migrations/0010_step28_team.sql`
+    - 新表 `editor_users`（用户目录）
+    - 新表 `editor_locks`（编辑占用，唯一键 `game_external_id + topic`）
+    - `editor_games` 新增列 `owner_user_id`（用 `information_schema` 守卫式 `ALTER`）
+- HTTP 接口变更：
+  - 新增 `server/internal/httpapi/team_handlers.go` 与路由：
+    - `GET /team/info`（返回成员原生数组，所有者固定首位）
+    - `GET /team/search`（消费 `user` query）
+    - `POST /team/add`（消费 `userIds` JSON 字符串 `[{userId, authority}]`）
+    - `POST /team/edit`（消费 `userId`/`authority`，`-1` 表示移除）
+    - `POST /team/quit`（身份取自 `userid` header，所有者不可退出）
+  - 改造 `handlers.go` 中既有的 `handleTeamLogin`/`handleTeamUnlock` 占位实现接入真实存储
+- 契约实现要点：
+  - 成员与搜索结果都直接返回原生数组，前端 `res.data.map(...)` 直接消费
+  - 所有者不写入成员表，由作品所有者列动态补首行，避免出现多条 owner
+- 测试补充：
+  - `server/internal/httpapi/server_test.go` 新增用例：
+    - `TestTeamInfoListsOwnerAndMembers`（所有者优先 + 目录昵称）
+    - `TestTeamSearchMatchesKeyword`
+    - `TestTeamAddEditAndQuit`（添加、降权、移除、退出，以及所有者退出被拒）
+
+### 2026-12-17 29. 完成步骤 29 的占用与解锁规则
+
+- 对应实施步骤：29
+- 存储层变更：
+  - `server/internal/storage/store.go` 新增占用模型与主题常量：
+    - `TeamTopicVariable/TeamTopicArray/TeamTopicCommodity`（`var`/`array`/`commodity`）
+    - `TeamLock`（`id/userId/nickName/userAvatar/topic`，字段名对齐前端 `actionSlice`）
+    - 接口方法 `LockTeamTopic`、`UnlockTeamTopic`、`ListTeamLocks`
+  - `server/internal/storage/mysql/store.go`：
+    - `LockTeamTopic` 用 `INSERT ... ON DUPLICATE KEY UPDATE id = id` 实现“同一主题保留先到者”
+    - `UnlockTeamTopic` 在 `topic` 为空时释放该用户在作品下的全部占用
+    - `ListTeamLocks` 关联 `editor_users` 带出昵称与头像
+  - `server/internal/storage/memory/store.go` 补齐与 MySQL 一致的内存实现
+- 占用时机（已确认方案）：
+  - 前端没有独立的“加锁”请求，只有 `team/action`（读）与 `team/unlock`（释放）。
+  - 采用“读取数据主题时自动加锁”：在 `var/queryList`、`array/queryList`、`commodity/queryList` 内调用 `LockTeamTopic`，与前端关闭弹窗时 `unlockTeamApi('var'/'array'/'commodity')` 的时机完全对称，前端无需改动。
+- HTTP 接口变更：
+  - `GET /team/action` 由占位空数组改为 `ListTeamLocks` 的真实占用列表
+  - `POST /team/unlock` 由只校验作品存在改为调用 `UnlockTeamTopic`
+- 测试补充：
+  - `TestTeamTopicLockKeepsFirstHolderAndUnlockReleases`：先到者持有、后到者不夺取、持有者释放后后者才取得
+- 验证结果：
+  - `go build ./...` 通过；`go test ./...` 通过
+  - 迁移 `0010_step28_team.sql` 已应用到本地 MySQL，重复执行幂等
+  - 用真实 MySQL 启动服务，实测 `/team/info`、`/team/search`、`/team/add`、`/team/edit`、`/team/quit`、`/var/queryList` 自动加锁与 `/team/unlock` 释放的完整闭环结果符合预期
+
+
+### 2026-12-17 26. 完成步骤 26 的单品、礼包及其引用规则
+
+- 对应实施步骤：26
+- 存储层变更：
+  - `server/internal/storage/store.go` 新增商品写接口与业务错误：
+    - `CreateCommodity`
+    - `UpdateCommodity`
+    - `DeleteCommodity`
+    - `ErrCommodityReferenced`
+  - `server/internal/storage/memory/store.go` 补齐商品创建、编辑、删除逻辑：
+    - 新增商品会分配新 ID
+    - 编辑只覆盖当前前端允许修改的字段
+    - 删除单品前会检查是否仍被礼包 `effect` 引用
+  - `server/internal/storage/mysql/store.go` 补齐 MySQL 商品写链路：
+    - 创建商品按 `productType` 追加 `sort_order`
+    - 编辑商品保留礼包不开放修改的购买属性
+    - 删除单品前遍历同作品礼包 `effect_json`，命中时返回业务错误
+- HTTP 接口变更：
+  - 新增路由与 handler：
+    - `POST /commodity/create`
+    - `POST /commodity/edit`
+    - `DELETE /commodity/del`
+- 契约实现要点：
+  - `commodity/create` 返回新商品 ID
+  - `effect` 继续按字符串保存，前端仍会对每项再做 `JSON.parse`
+  - 删除单品时若仍被礼包引用，返回业务码 `2001`
+- 测试补充：
+  - `server/internal/httpapi/server_test.go` 新增闭环用例，覆盖：
+    - 新建单品
+    - 编辑单品价格、购买属性与 effect
+    - 单品被礼包引用时删除返回 `2001`
+    - 解除礼包引用后删除单品成功
+
+### 2026-12-17 27. 完成步骤 27 的防作弊条件整组保存
+
+- 对应实施步骤：27
+- 存储层变更：
+  - 复用已有作品级文档存储：
+    - `storage.DocumentKindCheat`
+    - `SaveGameDocument`
+  - 本步未新增数据库迁移，沿用步骤 10 已建立的作品级文档持久化模型
+- HTTP 接口变更：
+  - 新增路由与 handler：
+    - `POST /cheat/edit`
+- 契约实现要点：
+  - 沿用前端现有协议，接收：
+    - `gameId`
+    - `data`（含 `id`、`name`、`condition` 的数组 JSON 字符串）
+  - 保存后可通过 `GET /cheat/query` 按原顺序完整读回
+- 测试补充：
+  - `server/internal/httpapi/server_test.go` 新增整组保存用例，覆盖：
+    - 保存两条条件
+    - 重新查询并逐字比对返回 JSON 文本
+- 验证结果：
+  - `"/Users/mengdongpeng/.local/toolchains/go-1.27.5/bin/go" test ./...` 已通过
 
 ### 2026-12-16 24. 完成步骤 24 的数组定义查询、创建、删除与行数调整
 

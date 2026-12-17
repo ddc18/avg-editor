@@ -4,9 +4,31 @@
 -- 1. /game/getInfo 返回成功态
 -- 2. /font/queryList 返回至少一条字体
 -- 3. /team/login 在未命中成员时返回默认单人态
+-- 4. /team/info、/team/search 能返回作品所有者与协作者
 
 DELETE FROM editor_fonts
 WHERE name = 'SourceHanSansCN-Regular.ttf';
+
+INSERT INTO editor_users (
+    user_id,
+    name,
+    avatar
+) VALUES (
+    'user-owner',
+    '本地所有者',
+    'https://example.com/avatar-owner.png'
+), (
+    'user-editor',
+    '本地编辑',
+    'https://example.com/avatar-editor.png'
+), (
+    'user-viewer',
+    '本地访客',
+    'https://example.com/avatar-viewer.png'
+)
+ON DUPLICATE KEY UPDATE
+    name = VALUES(name),
+    avatar = VALUES(avatar);
 
 INSERT INTO editor_games (
     external_id,
@@ -14,21 +36,40 @@ INSERT INTO editor_games (
     game_name,
     game_traditional_name,
     game_english_name,
-    game_lang
+    game_lang,
+    owner_user_id
 ) VALUES (
     1001,
     'horizontal',
     '本地演示作品 A',
     '本地演示作品 A',
     'Local Demo A',
-    'zh-CN'
+    'zh-CN',
+    'user-owner'
 )
 ON DUPLICATE KEY UPDATE
     resolution = VALUES(resolution),
     game_name = VALUES(game_name),
     game_traditional_name = VALUES(game_traditional_name),
     game_english_name = VALUES(game_english_name),
-    game_lang = VALUES(game_lang);
+    game_lang = VALUES(game_lang),
+    owner_user_id = VALUES(owner_user_id);
+
+INSERT INTO editor_team_members (
+    game_external_id,
+    user_id,
+    authority
+) VALUES (
+    1001,
+    'user-editor',
+    2
+), (
+    1001,
+    'user-viewer',
+    3
+)
+ON DUPLICATE KEY UPDATE
+    authority = VALUES(authority);
 
 INSERT INTO editor_fonts (
     name,

@@ -179,15 +179,25 @@ func (s *Server) handleTeamUnlock(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 当前阶段先确认作品存在，后续再把真实解锁状态落到存储层。
-	if _, err := s.store.GetGameInfo(r.Context(), req.GameID); mapStoreError(w, err, s.logger) {
+	// 占用主体优先取当前登录用户，缺失时回退到前端显式透传的 target。
+	userID := currentUserID(r)
+	if userID == "" {
+		userID = req.Target
+	}
+	if userID == "" {
+		http.Error(w, "missing userid", http.StatusBadRequest)
+		return
+	}
+
+	// topic 为空表示释放该用户在本作品下的全部占用。
+	if err := s.store.UnlockTeamTopic(r.Context(), req.GameID, req.Topic, userID); mapStoreError(w, err, s.logger) {
 		return
 	}
 
 	writeSuccess(w, "")
 }
 
-// handleTeamAction 返回当前作品的锁定列表，当前阶段先返回空数组。
+// handleTeamAction 返回当前作品的编辑占用列表。
 func (s *Server) handleTeamAction(w http.ResponseWriter, r *http.Request) {
 	gameID := strings.TrimSpace(r.URL.Query().Get("gameId")) // 前端通过 query 传 gameId
 	if gameID == "" {
@@ -195,12 +205,12 @@ func (s *Server) handleTeamAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 步骤12只需要首屏初始化成功，M5 再补真实占用状态。
-	if _, err := s.store.GetGameInfo(r.Context(), gameID); mapStoreError(w, err, s.logger) {
+	locks, err := s.store.ListTeamLocks(r.Context(), gameID)
+	if mapStoreError(w, err, s.logger) {
 		return
 	}
 
-	writeSuccess(w, []any{})
+	writeSuccess(w, locks)
 }
 
 // handleFontQueryList 返回首屏字体列表 JSON 文本。
@@ -568,6 +578,13 @@ func (s *Server) handleCommodityQueryList(w http.ResponseWriter, r *http.Request
 	if gameID == "" {
 		http.Error(w, "missing gameId", http.StatusBadRequest)
 		return
+	}
+
+	// 步骤29：读取商品主题即视为开始编辑，自动登记当前用户的占用。
+	if userID := currentUserID(r); userID != "" {
+		if err := s.store.LockTeamTopic(r.Context(), gameID, storage.TeamTopicCommodity, userID); mapStoreError(w, err, s.logger) {
+			return
+		}
 	}
 
 	productType, err := parseIntQueryWithDefault(r, "type", 0) // 商品类型缺省时返回全部

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -15,6 +16,9 @@ import (
 type Store struct {
 	games       map[string]storage.GameInfo                // 按作品 ID 索引的测试作品
 	teamLogins  map[string]map[string]storage.TeamLogin    // 按作品和用户索引的团队身份
+	teamMembers map[string][]storage.TeamMember            // 按作品索引的协作者列表
+	teamUsers   map[string]storage.TeamMember              // 按用户 ID 索引的用户目录
+	teamLocks   map[string]map[string]storage.TeamLock     // 按作品和占用主题索引的编辑占用
 	fonts       []storage.Font                             // 首屏字体列表
 	trees       map[string]map[string]string               // 按作品和树类型索引的目录 JSON
 	contents    map[string]SeedContent                     // 按节点 ID 索引的详情内容
@@ -32,6 +36,9 @@ type Store struct {
 type Seed struct {
 	Games       map[string]storage.GameInfo                // 作品基础信息
 	TeamLogins  map[string]map[string]storage.TeamLogin    // 团队身份样本
+	TeamMembers map[string][]storage.TeamMember            // 协作者样本
+	TeamUsers   []storage.TeamMember                       // 用户目录样本
+	TeamLocks   map[string][]storage.TeamLock              // 编辑占用样本
 	Fonts       []storage.Font                             // 字体样本
 	Trees       map[string]map[string]string               // 树结构样本
 	Contents    map[string]SeedContent                     // 节点详情样本
@@ -73,9 +80,17 @@ type SeedResourceInfo struct {
 
 // NewStore 根据固定样本创建内存仓储。
 func NewStore(seed Seed) *Store {
-	return &Store{
+	teamUsers := make(map[string]storage.TeamMember, len(seed.TeamUsers)) // 按用户 ID 索引的目录
+	for _, user := range seed.TeamUsers {
+		teamUsers[user.UserID] = user
+	}
+
+	store := &Store{
 		games:       seed.Games,
 		teamLogins:  seed.TeamLogins,
+		teamMembers: seed.TeamMembers,
+		teamUsers:   teamUsers,
+		teamLocks:   make(map[string]map[string]storage.TeamLock),
 		fonts:       seed.Fonts,
 		trees:       seed.Trees,
 		contents:    seed.Contents,
@@ -88,6 +103,16 @@ func NewStore(seed Seed) *Store {
 		commodities: seed.Commodities,
 		nextNodeID:  2000,
 	}
+
+	for gameID, locks := range seed.TeamLocks {
+		byTopic := make(map[string]storage.TeamLock, len(locks)) // 按主题索引占用记录
+		for _, lock := range locks {
+			byTopic[lock.Topic] = lock
+		}
+		store.teamLocks[gameID] = byTopic
+	}
+
+	return store
 }
 
 // GetGameInfo 返回指定作品的基础信息。
@@ -117,6 +142,229 @@ func (s *Store) GetTeamLogin(ctx context.Context, gameID string, userID string) 
 		Authority: 0,     // 默认按所有者或单人作品处理
 		Team:      false, // 避免首屏继续请求协作接口
 	}, nil
+}
+
+// ListTeamMembers 返回作品所有者与全部协作者。
+func (s *Store) ListTeamMembers(ctx context.Context, gameID string) ([]storage.TeamMember, error) {
+	game, err := s.GetGameInfo(ctx, gameID)
+	if err != nil {
+		return nil, err
+	}
+
+	result := make([]storage.TeamMember, 0, 8) // 团队成员列表
+	if ownerID := strings.TrimSpace(game.OwnerUserID); ownerID != "" {
+		owner := s.teamMemberView(ownerID)
+		owner.Authority = storage.AuthorityOwner // 所有者固定为 0
+		result = append(result, owner)
+	}
+
+	for _, member := range s.teamMembers[gameID] {
+		view := s.teamMemberView(member.UserID)
+		view.Authority = member.Authority
+		result = append(result, view)
+	}
+	sort.SliceStable(result, func(i int, j int) bool { return result[i].Authority < result[j].Authority })
+
+	return result, nil
+}
+
+// SearchTeamUsers 按用户 ID 或昵称模糊搜索用户目录。
+func (s *Store) SearchTeamUsers(_ context.Context, keyword string) ([]storage.TeamMember, error) {
+	keyword = strings.TrimSpace(keyword)
+	if keyword == "" {
+		return []storage.TeamMember{}, nil
+	}
+
+	result := make([]storage.TeamMember, 0, 8) // 搜索结果列表
+	for _, user := range s.teamUsers {
+		if !strings.Contains(user.UserID, keyword) && !strings.Contains(user.Name, keyword) {
+			continue
+		}
+		member := user
+		member.Authority = storage.AuthorityView // 搜索结果默认给最保守的可查看权限
+		result = append(result, member)
+	}
+	sort.Slice(result, func(i int, j int) bool { return result[i].UserID < result[j].UserID })
+
+	return result, nil
+}
+
+// AddTeamMembers 批量添加协作者，重复添加时更新其权限。
+func (s *Store) AddTeamMembers(ctx context.Context, gameID string, members []storage.TeamMember) error {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return err
+	}
+	if len(members) == 0 {
+		return nil
+	}
+
+	current := s.teamMembers[gameID] // 当前协作者列表
+	for _, member := range members {
+		userID := strings.TrimSpace(member.UserID) // 前端批量提交时可能带上空项
+		if userID == "" {
+			continue
+		}
+
+		updated := false // 标记是否命中已有成员
+		for index := range current {
+			if current[index].UserID == userID {
+				current[index].Authority = member.Authority
+				updated = true
+				break
+			}
+		}
+		if !updated {
+			current = append(current, storage.TeamMember{UserID: userID, Authority: member.Authority})
+		}
+	}
+
+	if s.teamMembers == nil {
+		s.teamMembers = make(map[string][]storage.TeamMember)
+	}
+	s.teamMembers[gameID] = current
+
+	return nil
+}
+
+// UpdateTeamMember 修改协作者权限；authority 为 -1 时表示移除该成员。
+func (s *Store) UpdateTeamMember(ctx context.Context, gameID string, userID string, authority int) error {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return err
+	}
+
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return fmt.Errorf("missing team member user id")
+	}
+
+	current := s.teamMembers[gameID]                    // 当前协作者列表
+	next := make([]storage.TeamMember, 0, len(current)) // 更新后的协作者列表
+	for _, member := range current {
+		if member.UserID != userID {
+			next = append(next, member)
+			continue
+		}
+		if authority < 0 {
+			continue // 前端的移除操作统一传 -1
+		}
+		member.Authority = authority
+		next = append(next, member)
+	}
+
+	if s.teamMembers == nil {
+		s.teamMembers = make(map[string][]storage.TeamMember)
+	}
+	s.teamMembers[gameID] = next
+
+	return nil
+}
+
+// QuitTeam 让当前用户退出作品团队，并释放其遗留占用。
+func (s *Store) QuitTeam(ctx context.Context, gameID string, userID string) error {
+	game, err := s.GetGameInfo(ctx, gameID)
+	if err != nil {
+		return err
+	}
+
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return fmt.Errorf("missing team member user id")
+	}
+	if userID == strings.TrimSpace(game.OwnerUserID) {
+		return nil // 所有者不能退出自己的作品
+	}
+
+	if err := s.UpdateTeamMember(ctx, gameID, userID, -1); err != nil {
+		return err
+	}
+
+	return s.UnlockTeamTopic(ctx, gameID, "", userID)
+}
+
+// ListTeamLocks 返回作品当前的编辑占用列表。
+func (s *Store) ListTeamLocks(ctx context.Context, gameID string) ([]storage.TeamLock, error) {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return nil, err
+	}
+
+	byTopic := s.teamLocks[gameID] // 当前作品的占用记录
+	topics := make([]string, 0, len(byTopic))
+	for topic := range byTopic {
+		topics = append(topics, topic)
+	}
+	sort.Strings(topics)
+
+	result := make([]storage.TeamLock, 0, len(topics)) // 占用记录列表
+	for _, topic := range topics {
+		lock := byTopic[topic]
+		view := s.teamMemberView(lock.UserID)
+		lock.NickName = view.Name
+		lock.UserAvatar = view.Avatar
+		result = append(result, lock)
+	}
+
+	return result, nil
+}
+
+// LockTeamTopic 取得指定主题的编辑占用；同一主题保留先到者。
+func (s *Store) LockTeamTopic(ctx context.Context, gameID string, topic string, userID string) error {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return err
+	}
+
+	topic = strings.TrimSpace(topic)
+	userID = strings.TrimSpace(userID)
+	if topic == "" || userID == "" {
+		return nil // 缺少主题或用户时不写入脏记录
+	}
+
+	if s.teamLocks == nil {
+		s.teamLocks = make(map[string]map[string]storage.TeamLock)
+	}
+	if _, ok := s.teamLocks[gameID]; !ok {
+		s.teamLocks[gameID] = make(map[string]storage.TeamLock)
+	}
+	if _, held := s.teamLocks[gameID][topic]; held {
+		return nil // 同一主题保留先到者
+	}
+
+	s.teamLocks[gameID][topic] = storage.TeamLock{ID: topic, UserID: userID, Topic: topic}
+
+	return nil
+}
+
+// UnlockTeamTopic 释放指定用户的编辑占用；topic 为空表示释放该用户在本作品下的全部占用。
+func (s *Store) UnlockTeamTopic(ctx context.Context, gameID string, topic string, userID string) error {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return err
+	}
+
+	topic = strings.TrimSpace(topic)
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return fmt.Errorf("missing lock holder user id")
+	}
+
+	for key, lock := range s.teamLocks[gameID] {
+		if lock.UserID != userID {
+			continue
+		}
+		if topic != "" && key != topic {
+			continue
+		}
+		delete(s.teamLocks[gameID], key)
+	}
+
+	return nil
+}
+
+// teamMemberView 返回用户目录中的展示信息，目录缺失时退化为用户 ID。
+func (s *Store) teamMemberView(userID string) storage.TeamMember {
+	if user, ok := s.teamUsers[userID]; ok {
+		return user
+	}
+
+	return storage.TeamMember{UserID: userID, Name: userID}
 }
 
 // ListFonts 返回全部字体。
@@ -1549,4 +1797,70 @@ func (s *Store) ListCommodities(ctx context.Context, gameID string, productType 
 	}
 
 	return result, nil
+}
+
+// CreateCommodity 新增一条商品记录。
+func (s *Store) CreateCommodity(ctx context.Context, gameID string, item storage.Commodity) (string, error) {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return "", err
+	}
+
+	commodityID := "goods-" + strconv.FormatUint(atomic.AddUint64(&s.nextNodeID, 1), 10) // 新商品 ID
+	item.ID = commodityID
+	s.commodities[gameID] = append(s.commodities[gameID], item)
+	return commodityID, nil
+}
+
+// UpdateCommodity 更新一条商品记录，仅覆盖当前前端允许编辑的字段。
+func (s *Store) UpdateCommodity(_ context.Context, item storage.Commodity) error {
+	for gameID, list := range s.commodities {
+		for index, current := range list {
+			if current.ID != item.ID {
+				continue
+			}
+
+			s.commodities[gameID][index].PriceCoins = item.PriceCoins
+			s.commodities[gameID][index].PriceCoupons = item.PriceCoupons
+			s.commodities[gameID][index].Effect = item.Effect
+			if current.ProductType == 1 {
+				s.commodities[gameID][index].BuyNum = item.BuyNum
+			}
+			return nil
+		}
+	}
+
+	return fmt.Errorf("commodity %s not found", item.ID)
+}
+
+// DeleteCommodity 删除一条商品记录；单品被礼包引用时返回业务错误。
+func (s *Store) DeleteCommodity(ctx context.Context, gameID string, commodityID string) error {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return err
+	}
+
+	list := s.commodities[gameID] // 当前作品全部商品
+	targetIndex := -1             // 待删除商品下标
+	target := storage.Commodity{} // 待删除商品
+	for index, item := range list {
+		if item.ID == commodityID {
+			targetIndex = index
+			target = item
+			break
+		}
+	}
+	if targetIndex < 0 {
+		return fmt.Errorf("commodity %s not found", commodityID)
+	}
+
+	if target.ProductType == 1 {
+		for _, item := range list {
+			if item.ProductType != 2 || !storage.CommodityBundleReferences(item.Effect, commodityID) {
+				continue
+			}
+			return storage.ErrCommodityReferenced
+		}
+	}
+
+	s.commodities[gameID] = append(list[:targetIndex], list[targetIndex+1:]...)
+	return nil
 }

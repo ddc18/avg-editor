@@ -196,7 +196,7 @@ func TestTeamUnlockReturnsSuccessEnvelope(t *testing.T) {
 	}
 }
 
-// TestTeamActionReturnsArray 验证占用查询在当前阶段返回空数组。
+// TestTeamActionReturnsArray 验证无占用时占用查询返回空数组。
 func TestTeamActionReturnsArray(t *testing.T) {
 	server := newTestServer() // 使用固定样本构造测试服务
 
@@ -215,11 +215,229 @@ func TestTeamActionReturnsArray(t *testing.T) {
 		t.Fatalf("expected success response, got message=%d", envelope.Message)
 	}
 
-	var actions []map[string]any // 当前阶段用空数组表示无锁定项
+	var actions []map[string]any // 无占用时返回空数组
 	mustDecodeJSON(t, envelope.Data, &actions)
 	if len(actions) != 0 {
 		t.Fatalf("expected empty team action list, got %#v", actions)
 	}
+}
+
+// TestTeamInfoListsOwnerAndMembers 验证成员列表按所有者优先返回，并带出目录昵称。
+func TestTeamInfoListsOwnerAndMembers(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	req := httptest.NewRequest(http.MethodGet, "/team/info?gameId=1001", nil)
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("unexpected status code: got %d want %d", recorder.Code, http.StatusOK)
+	}
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, recorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var members []storage.TeamMember // 成员列表原生数组
+	mustDecodeJSON(t, envelope.Data, &members)
+	if len(members) != 3 {
+		t.Fatalf("unexpected member count: got %d want %d", len(members), 3)
+	}
+	if members[0].UserID != "user-owner" || members[0].Authority != storage.AuthorityOwner {
+		t.Fatalf("expected owner on first row, got %#v", members[0])
+	}
+	if members[0].Name != "所有者" {
+		t.Fatalf("expected owner display name from directory, got %q", members[0].Name)
+	}
+}
+
+// TestTeamSearchMatchesKeyword 验证用户搜索按关键词命中目录记录。
+func TestTeamSearchMatchesKeyword(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	req := httptest.NewRequest(http.MethodGet, "/team/search?user=user-new", nil)
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("unexpected status code: got %d want %d", recorder.Code, http.StatusOK)
+	}
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, recorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var members []storage.TeamMember // 搜索结果原生数组
+	mustDecodeJSON(t, envelope.Data, &members)
+	if len(members) != 1 || members[0].UserID != "user-new" {
+		t.Fatalf("unexpected search result: %#v", members)
+	}
+}
+
+// TestTeamAddEditAndQuit 验证添加、改权、移除与退出的完整闭环。
+func TestTeamAddEditAndQuit(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	// 添加一名新协作者，authority 由前端一并提交。
+	addRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(addRecorder, newJSONRequest(t, http.MethodPost, "/team/add", map[string]string{
+		"gameId":  "1001",
+		"userIds": `[{"userId":"user-new","authority":2}]`,
+	}))
+	assertSuccessEnvelope(t, addRecorder, "team add")
+
+	// 把该协作者改为可查看。
+	editRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(editRecorder, newJSONRequest(t, http.MethodPost, "/team/edit", map[string]any{
+		"gameId":    "1001",
+		"userId":    "user-new",
+		"authority": storage.AuthorityView,
+	}))
+	assertSuccessEnvelope(t, editRecorder, "team edit")
+
+	if got := findTeamMember(teamInfoMembers(t, server), "user-new"); got == nil || got.Authority != storage.AuthorityView {
+		t.Fatalf("expected user-new authority to be view, got %#v", got)
+	}
+
+	// authority = -1 表示移除成员。
+	removeRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(removeRecorder, newJSONRequest(t, http.MethodPost, "/team/edit", map[string]any{
+		"gameId":    "1001",
+		"userId":    "user-new",
+		"authority": -1,
+	}))
+	assertSuccessEnvelope(t, removeRecorder, "team remove")
+
+	if got := findTeamMember(teamInfoMembers(t, server), "user-new"); got != nil {
+		t.Fatalf("expected user-new to be removed, got %#v", got)
+	}
+
+	// 当前编辑同学主动退出，身份取自 userid header。
+	quitReq := newJSONRequest(t, http.MethodPost, "/team/quit", map[string]string{"gameId": "1001"})
+	quitReq.Header.Set("userid", "user-editor")
+	quitRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(quitRecorder, quitReq)
+	assertSuccessEnvelope(t, quitRecorder, "team quit")
+
+	if got := findTeamMember(teamInfoMembers(t, server), "user-editor"); got != nil {
+		t.Fatalf("expected user-editor to quit, got %#v", got)
+	}
+
+	// 所有者不允许退出自己的作品。
+	ownerQuitReq := newJSONRequest(t, http.MethodPost, "/team/quit", map[string]string{"gameId": "1001"})
+	ownerQuitReq.Header.Set("userid", "user-owner")
+	ownerQuitRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(ownerQuitRecorder, ownerQuitReq)
+	assertSuccessEnvelope(t, ownerQuitRecorder, "team owner quit")
+
+	if got := findTeamMember(teamInfoMembers(t, server), "user-owner"); got == nil {
+		t.Fatalf("expected owner to remain in team")
+	}
+}
+
+// TestTeamTopicLockKeepsFirstHolderAndUnlockReleases 验证步骤29的占用先到先得与解锁规则。
+func TestTeamTopicLockKeepsFirstHolderAndUnlockReleases(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	// 编辑同学先打开变量弹窗，读取变量主题即取得占用。
+	openTopicAs(t, server, "/var/queryList?gameId=1001&type=1", "user-editor")
+
+	locks := teamActionLocks(t, server)
+	if len(locks) != 1 || locks[0].UserID != "user-editor" || locks[0].Topic != storage.TeamTopicVariable {
+		t.Fatalf("expected var held by user-editor, got %#v", locks)
+	}
+	if locks[0].NickName != "编辑同学" {
+		t.Fatalf("expected holder nickname from directory, got %q", locks[0].NickName)
+	}
+
+	// 查看同学随后打开同一主题，占用仍归先到者。
+	openTopicAs(t, server, "/var/queryList?gameId=1001&type=1", "user-viewer")
+
+	locks = teamActionLocks(t, server)
+	if len(locks) != 1 || locks[0].UserID != "user-editor" {
+		t.Fatalf("expected first holder to keep the lock, got %#v", locks)
+	}
+
+	// 编辑同学关闭弹窗，释放 var 主题占用。
+	unlockReq := newJSONRequest(t, http.MethodPost, "/team/unlock", map[string]string{
+		"gameId": "1001",
+		"topic":  storage.TeamTopicVariable,
+	})
+	unlockReq.Header.Set("userid", "user-editor")
+	unlockRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(unlockRecorder, unlockReq)
+	assertSuccessEnvelope(t, unlockRecorder, "team unlock")
+
+	if locks = teamActionLocks(t, server); len(locks) != 0 {
+		t.Fatalf("expected locks to be released, got %#v", locks)
+	}
+
+	// 查看同学再次打开，此时才取得占用。
+	openTopicAs(t, server, "/var/queryList?gameId=1001&type=1", "user-viewer")
+
+	locks = teamActionLocks(t, server)
+	if len(locks) != 1 || locks[0].UserID != "user-viewer" {
+		t.Fatalf("expected user-viewer to acquire the lock, got %#v", locks)
+	}
+}
+
+// openTopicAs 以指定用户身份读取一个数据主题接口，触发步骤29的自动加锁。
+func openTopicAs(t *testing.T, server *Server, target string, userID string) {
+	t.Helper()
+
+	req := httptest.NewRequest(http.MethodGet, target, nil)
+	req.Header.Set("userid", userID)
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, req)
+	assertSuccessEnvelope(t, recorder, "open team topic")
+}
+
+// teamInfoMembers 读取成员列表原生数组。
+func teamInfoMembers(t *testing.T, server *Server) []storage.TeamMember {
+	t.Helper()
+
+	req := httptest.NewRequest(http.MethodGet, "/team/info?gameId=1001", nil)
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, req)
+	assertSuccessEnvelope(t, recorder, "team info")
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, recorder.Body.Bytes(), &envelope)
+
+	var members []storage.TeamMember // 成员列表原生数组
+	mustDecodeJSON(t, envelope.Data, &members)
+	return members
+}
+
+// teamActionLocks 读取占用列表原生数组。
+func teamActionLocks(t *testing.T, server *Server) []storage.TeamLock {
+	t.Helper()
+
+	req := httptest.NewRequest(http.MethodGet, "/team/action?gameId=1001", nil)
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, req)
+	assertSuccessEnvelope(t, recorder, "team action")
+
+	var envelope responseEnvelope // 统一响应外壳
+	mustDecodeJSON(t, recorder.Body.Bytes(), &envelope)
+
+	var locks []storage.TeamLock // 占用记录原生数组
+	mustDecodeJSON(t, envelope.Data, &locks)
+	return locks
+}
+
+// findTeamMember 按用户 ID 在成员列表中查找，未命中返回 nil。
+func findTeamMember(members []storage.TeamMember, userID string) *storage.TeamMember {
+	for index := range members {
+		if members[index].UserID == userID {
+			return &members[index]
+		}
+	}
+	return nil
 }
 
 // TestCORSPreflightReturnsNoContent 验证浏览器预检能拿到跨域允许头。
@@ -813,6 +1031,35 @@ func TestCheatQueryReturnsJSONString(t *testing.T) {
 	mustDecodeJSON(t, []byte(dataString), &raw)
 	if len(raw) != 1 || raw[0]["name"] != "默认防作弊" {
 		t.Fatalf("unexpected cheat payload: %s", dataString)
+	}
+}
+
+// TestCheatEditPersistsJSONString 验证防作弊条件整组保存后可按原顺序读回。
+func TestCheatEditPersistsJSONString(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	updated := `[{"id":"cheat-1","name":"条件一","condition":"player.gold > 10"},{"id":"cheat-2","name":"条件二","condition":"player.hp < 1"}]`
+	editReq := newJSONRequest(t, http.MethodPost, "/cheat/edit", map[string]any{
+		"gameId": "1001",
+		"data":   updated,
+	})
+	editRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(editRecorder, editReq)
+	assertSuccessEnvelope(t, editRecorder, "edit cheat conditions")
+
+	queryRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(queryRecorder, httptest.NewRequest(http.MethodGet, "/cheat/query?gameId=1001", nil))
+
+	var envelope responseEnvelope // 当前防作弊查询响应
+	mustDecodeJSON(t, queryRecorder.Body.Bytes(), &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success response, got message=%d", envelope.Message)
+	}
+
+	var dataString string // 被二次包装的防作弊 JSON 文本
+	mustDecodeJSON(t, envelope.Data, &dataString)
+	if dataString != updated {
+		t.Fatalf("unexpected cheat payload after edit: got %q want %q", dataString, updated)
 	}
 }
 
@@ -1638,6 +1885,79 @@ func TestCommodityQueryListReturnsJSONString(t *testing.T) {
 	}
 }
 
+// TestCommodityLifecycleAndReferenceRule 验证步骤 26 的商品创建、编辑、删除与礼包引用校验。
+func TestCommodityLifecycleAndReferenceRule(t *testing.T) {
+	server := newTestServer() // 使用固定样本构造测试服务
+
+	createReq := newJSONRequest(t, http.MethodPost, "/commodity/create", map[string]any{
+		"gameId":       "1001",
+		"productType":  1,
+		"name":         "体力药剂",
+		"type":         2,
+		"priceCoins":   20,
+		"priceCoupons": 5,
+		"buyNum":       0,
+		"effect":       `[{"varGroup":"default","varName":"gold","operation":"ADD","value":5}]`,
+	})
+	createRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(createRecorder, createReq)
+	assertSuccessEnvelope(t, createRecorder, "create commodity")
+
+	var createEnvelope responseEnvelope // 创建商品返回外壳
+	mustDecodeJSON(t, createRecorder.Body.Bytes(), &createEnvelope)
+	var createdID string // 新建商品 ID
+	mustDecodeJSON(t, createEnvelope.Data, &createdID)
+	if createdID == "" {
+		t.Fatalf("expected commodity create to return id")
+	}
+
+	editReq := newJSONRequest(t, http.MethodPost, "/commodity/edit", map[string]any{
+		"id":           createdID,
+		"priceCoins":   30,
+		"priceCoupons": 6,
+		"buyNum":       1,
+		"effect":       `[{"varGroup":"default","varName":"gold","operation":"EQUALS","value":99}]`,
+	})
+	editRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(editRecorder, editReq)
+	assertSuccessEnvelope(t, editRecorder, "edit commodity")
+
+	queryRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(queryRecorder, httptest.NewRequest(http.MethodGet, "/commodity/queryList?gameId=1001&type=1", nil))
+	commodities := mustCommodityMap(t, queryRecorder.Body.Bytes())
+	if commodities[createdID].PriceCoins != 30 || commodities[createdID].BuyNum != 1 {
+		t.Fatalf("unexpected commodity payload after edit: %#v", commodities[createdID])
+	}
+	if commodities[createdID].Effect != `[{"varGroup":"default","varName":"gold","operation":"EQUALS","value":99}]` {
+		t.Fatalf("unexpected commodity effect after edit: %#v", commodities[createdID])
+	}
+
+	deleteReferencedRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(deleteReferencedRecorder, httptest.NewRequest(http.MethodDelete, "/commodity/del?gameId=1001&id=goods-single-1001", nil))
+	assertBusinessErrorEnvelope(t, deleteReferencedRecorder, messageCommodityInBundle, "delete referenced commodity")
+
+	editBundleReq := newJSONRequest(t, http.MethodPost, "/commodity/edit", map[string]any{
+		"id":           "goods-multi-1001",
+		"priceCoins":   18,
+		"priceCoupons": 2,
+		"effect":       `[]`,
+	})
+	editBundleRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(editBundleRecorder, editBundleReq)
+	assertSuccessEnvelope(t, editBundleRecorder, "unlink bundle commodity")
+
+	deleteRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(deleteRecorder, httptest.NewRequest(http.MethodDelete, "/commodity/del?gameId=1001&id=goods-single-1001", nil))
+	assertSuccessEnvelope(t, deleteRecorder, "delete single commodity")
+
+	queryAfterDeleteRecorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(queryAfterDeleteRecorder, httptest.NewRequest(http.MethodGet, "/commodity/queryList?gameId=1001&type=0", nil))
+	commodities = mustCommodityMap(t, queryAfterDeleteRecorder.Body.Bytes())
+	if _, ok := commodities["goods-single-1001"]; ok {
+		t.Fatalf("expected deleted commodity to disappear: %#v", commodities)
+	}
+}
+
 // TestStoryCreateReturnsNewID 验证剧情创建返回新的节点 ID。
 func TestStoryCreateReturnsNewID(t *testing.T) {
 	server := newTestServer() // 使用固定样本构造测试服务
@@ -2158,6 +2478,7 @@ func newTestServer() *Server {
 				GameTraditionalName: "演示作品 A",     // 繁体标题
 				GameEnglishName:     "Demo A",     // 英文标题
 				GameLang:            "zh-CN",      // 默认语言
+				OwnerUserID:         "user-owner", // 作品所有者，供团队接口补充 authority=0 的首行
 			},
 			"2002": {
 				ID:                  2002,       // 第二部作品，用于验证跨作品的剧情隔离
@@ -2174,6 +2495,18 @@ func newTestServer() *Server {
 					Authority: 2,    // 可编辑成员
 					Team:      true, // 团队成员会继续走协作初始化
 				},
+			},
+		},
+		TeamUsers: []storage.TeamMember{
+			{UserID: "user-owner", Name: "所有者", Avatar: "https://example.com/avatar-owner.png"},
+			{UserID: "user-editor", Name: "编辑同学", Avatar: "https://example.com/avatar-editor.png"},
+			{UserID: "user-viewer", Name: "查看同学", Avatar: "https://example.com/avatar-viewer.png"},
+			{UserID: "user-new", Name: "新同学", Avatar: "https://example.com/avatar-new.png"},
+		},
+		TeamMembers: map[string][]storage.TeamMember{
+			"1001": {
+				{UserID: "user-editor", Authority: 2}, // 可编辑协作者
+				{UserID: "user-viewer", Authority: 3}, // 可查看协作者
 			},
 		},
 		Fonts: []storage.Font{
@@ -2394,6 +2727,20 @@ func assertSuccessEnvelope(t *testing.T, recorder *httptest.ResponseRecorder, ac
 	}
 }
 
+// assertBusinessErrorEnvelope 断言接口返回指定业务码。
+func assertBusinessErrorEnvelope(t *testing.T, recorder *httptest.ResponseRecorder, message int, action string) {
+	t.Helper()
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("%s returned unexpected status code: got %d want %d", action, recorder.Code, http.StatusOK)
+	}
+
+	var envelope responseEnvelope // 当前接口返回的统一响应
+	mustDecodeJSON(t, recorder.Body.Bytes(), &envelope)
+	if envelope.Success || envelope.Message != message {
+		t.Fatalf("%s expected business error %d, got success=%v message=%d", action, message, envelope.Success, envelope.Message)
+	}
+}
+
 // uploadTestResource 走一遍 upload2 和 PUT，把测试素材写进当前服务实例。
 func uploadTestResource(t *testing.T, server *Server, fileName string, data []byte, resourceType int) string {
 	return uploadTestResourceWithOptions(t, server, uploadTestResourceOptions{
@@ -2567,6 +2914,29 @@ func mustArrayGroupMap(t *testing.T, payload []byte) map[string]storage.ArrayGro
 	result := make(map[string]storage.ArrayGroup, len(groups)) // 按数组名索引的数组定义
 	for _, group := range groups {
 		result[group.Label] = group
+	}
+
+	return result
+}
+
+// mustCommodityMap 把商品响应解析为按商品 ID 索引的对象。
+func mustCommodityMap(t *testing.T, payload []byte) map[string]storage.Commodity {
+	t.Helper()
+
+	var envelope responseEnvelope // 当前商品查询响应
+	mustDecodeJSON(t, payload, &envelope)
+	if !envelope.Success {
+		t.Fatalf("expected success commodity envelope, got message=%d", envelope.Message)
+	}
+
+	var dataString string // 被字符串包裹的商品 JSON
+	mustDecodeJSON(t, envelope.Data, &dataString)
+	var items []storage.Commodity // 商品数组
+	mustDecodeJSON(t, []byte(dataString), &items)
+
+	result := make(map[string]storage.Commodity, len(items)) // 按商品 ID 索引的商品对象
+	for _, item := range items {
+		result[item.ID] = item
 	}
 
 	return result

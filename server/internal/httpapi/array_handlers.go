@@ -62,6 +62,13 @@ func (s *Server) handleArrayQueryList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// 步骤29：读取数组主题即视为开始编辑，自动登记当前用户的占用。
+	if userID := currentUserID(r); userID != "" {
+		if err := s.store.LockTeamTopic(r.Context(), gameID, storage.TeamTopicArray, userID); mapStoreError(w, err, s.logger) {
+			return
+		}
+	}
+
 	data, err := s.store.ListArrayGroups(r.Context(), gameID, arrayType)
 	if mapStoreError(w, err, s.logger) {
 		return
