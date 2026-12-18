@@ -9,12 +9,14 @@ import (
 	"path/filepath"
 	"sync"
 
+	"avg-editor-html/server/internal/realtime"
 	"avg-editor-html/server/internal/storage"
 )
 
 const (
 	messageNotOwner          = 1006             // 前端已消费的“非作品所有者”业务码
 	messageCommodityInBundle = 2001             // 商品已被礼包引用的业务码
+	messageVersionLimit      = 2005             // 手工备份数量达上限的业务码
 	defaultUploadDir         = ".local/uploads" // 本地联调时保存直传文件的默认目录
 )
 
@@ -25,6 +27,7 @@ type Server struct {
 	uploadDir     string                  // 本地直传文件保存目录
 	uploadTickets map[string]uploadTicket // 一次性上传票据缓存
 	uploadMu      sync.Mutex              // 保护上传票据并发读写
+	hub           *realtime.Hub           // 实时消息连接注册表与广播入口
 }
 
 // Envelope 对齐前端 axios 拦截器约定的统一响应外壳。
@@ -41,6 +44,7 @@ func New(store storage.BootstrapStore, logger *log.Logger) *Server {
 		logger:        logger,
 		uploadDir:     resolveDefaultUploadDir(),
 		uploadTickets: make(map[string]uploadTicket),
+		hub:           realtime.NewHub(),
 	}
 }
 
@@ -148,6 +152,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /story/batchQuery", s.handleStoryBatchQuery)
 	mux.HandleFunc("GET /edit/findAll", s.handleEditFindAll)
 	mux.HandleFunc("POST /edit/replaceAll", s.handleEditReplaceAll)
+	mux.HandleFunc("GET /version/queryList", s.handleVersionQueryList)
+	mux.HandleFunc("POST /version/backup", s.handleVersionBackup)
+	mux.HandleFunc("POST /version/rename", s.handleVersionRename)
+	mux.HandleFunc("DELETE /version/delete", s.handleVersionDelete)
+
+	s.mountWebSocket(mux) // 步骤30：挂载 /ws 的 SockJS 实时通道
 
 	return s.withCORS(mux)
 }
@@ -211,6 +221,10 @@ func mapStoreError(w http.ResponseWriter, err error, logger *log.Logger) bool {
 	}
 	if errors.Is(err, storage.ErrCommodityReferenced) {
 		writeBusinessError(w, messageCommodityInBundle)
+		return true
+	}
+	if errors.Is(err, storage.ErrVersionLimitReached) {
+		writeBusinessError(w, messageVersionLimit)
 		return true
 	}
 

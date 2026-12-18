@@ -10,6 +10,8 @@ var (
 	// ErrGameNotFound 表示请求的作品不存在或当前上下文不可见。
 	ErrGameNotFound        = errors.New("game not found")
 	ErrCommodityReferenced = errors.New("commodity referenced by bundle")
+	// ErrVersionLimitReached 表示手工备份数量已达上限，需要先删除旧备份。
+	ErrVersionLimitReached = errors.New("version backup limit reached")
 )
 
 const (
@@ -314,4 +316,8 @@ type BootstrapStore interface {
 	ListTeamLocks(ctx context.Context, gameID string) ([]TeamLock, error)
 	LockTeamTopic(ctx context.Context, gameID string, topic string, userID string) error
 	UnlockTeamTopic(ctx context.Context, gameID string, topic string, userID string) error
+	ListVersions(ctx context.Context, gameID string) ([]VersionInfo, error)
+	CreateVersion(ctx context.Context, gameID string, name string, versionType int) (string, error)
+	RenameVersion(ctx context.Context, gameID string, version string, name string) error
+	DeleteVersion(ctx context.Context, gameID string, version string, versionType int) error
 }

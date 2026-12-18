@@ -67,6 +67,7 @@ func (s *Server) handleArrayQueryList(w http.ResponseWriter, r *http.Request) {
 		if err := s.store.LockTeamTopic(r.Context(), gameID, storage.TeamTopicArray, userID); mapStoreError(w, err, s.logger) {
 			return
 		}
+		s.publishTeamAction(r.Context(), gameID, userID) // 步骤30：占用变更后广播最新锁列表
 	}
 
 	data, err := s.store.ListArrayGroups(r.Context(), gameID, arrayType)

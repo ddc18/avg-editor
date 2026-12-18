@@ -72,6 +72,7 @@ func (s *Server) handleVariableQueryList(w http.ResponseWriter, r *http.Request)
 		if err := s.store.LockTeamTopic(r.Context(), gameID, storage.TeamTopicVariable, userID); mapStoreError(w, err, s.logger) {
 			return
 		}
+		s.publishTeamAction(r.Context(), gameID, userID) // 步骤30：占用变更后广播最新锁列表
 	}
 
 	data, err := s.store.ListVariableGroups(r.Context(), gameID, variableType)

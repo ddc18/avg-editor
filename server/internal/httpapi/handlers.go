@@ -193,6 +193,7 @@ func (s *Server) handleTeamUnlock(w http.ResponseWriter, r *http.Request) {
 	if err := s.store.UnlockTeamTopic(r.Context(), req.GameID, req.Topic, userID); mapStoreError(w, err, s.logger) {
 		return
 	}
+	s.publishTeamAction(r.Context(), req.GameID, userID) // 步骤30：释放占用后广播最新锁列表
 
 	writeSuccess(w, "")
 }
@@ -585,6 +586,7 @@ func (s *Server) handleCommodityQueryList(w http.ResponseWriter, r *http.Request
 		if err := s.store.LockTeamTopic(r.Context(), gameID, storage.TeamTopicCommodity, userID); mapStoreError(w, err, s.logger) {
 			return
 		}
+		s.publishTeamAction(r.Context(), gameID, userID) // 步骤30：占用变更后广播最新锁列表
 	}
 
 	productType, err := parseIntQueryWithDefault(r, "type", 0) // 商品类型缺省时返回全部

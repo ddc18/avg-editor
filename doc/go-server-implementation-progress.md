@@ -4,12 +4,133 @@
 
 ## 当前状态
 
-- 当前目标：在已完成 M3 素材链路和 M4 全量玩法数据链路基础上，继续推进团队协作接口，并补强页面级真实点击验收。
-- 当前阶段：已完成步骤 13–29；函数写链路、UI 写链路、设置/多语言/常用组件写链路、剧情查找替换、普通文件签名直传、素材目录/多语言建组/改名/移动/删除、Spine 组装与回读、变量/数组/商品/防作弊条件查询写入链路，以及成员管理、编辑占用与解锁规则已经接通。
-- 下一步：
-  - 继续实现步骤 30，把 SockJS/STOMP 实时协作接上，并做双浏览器验收。
-  - 页面侧可继续补一轮真实点击验收，重点覆盖商品创建/删除、防作弊条件保存、成员管理，以及此前 M3/M4 的素材、变量和数组写链路。
-  - 若要进入真实本地联调，还需补做商品、防作弊与成员页面的浏览器级验收。
+- 当前目标：在已完成 M3 素材链路和 M4 全量玩法数据链路基础上，推进 M6（版本/模板/发布）与 M7（迁移/回滚/切换）；**步骤 30 共享/实时协调整体后置到最后处理**。
+- 当前阶段：已完成步骤 13–29、步骤 30a 与步骤 31；函数写链路、UI 写链路、设置/多语言/常用组件写链路、剧情查找替换、普通文件签名直传、素材目录/多语言建组/改名/移动/删除、Spine 组装与回读、变量/数组/商品/防作弊条件查询写入链路，成员管理、编辑占用与解锁规则，`/ws` 实时通道与 `action` 广播，以及版本备份/改名/删除/查询链路均已接通。
+- 步骤 30（共享/实时协作）处置：**置后到最后统一处理**。已落地的 30a（`/ws` 通道 + 最小 STOMP + `action` 广播）代码与测试保留，其余 30b（版本/冲突检测）、双浏览器真机验收、其余主题广播（`story`/`code`/`ui`/`resource`/`i18n`/`load_version`）均随步骤 30 一并后置，待 M6/M7 完成后再回头收尾。
+- 下一步（按依赖顺序推进 M6 → M7）：
+  - **步骤 32**：原子恢复版本 + `load_version` 广播。**已定方案 A**：先实现恢复逻辑（快照校验、单事务切换版本指针、HTTP 返回成功），`load_version` 广播因步骤 30 后置而暂不发送，在恢复接口处理链路上留明确 TODO 标记，待步骤 30 收尾统一接入。依赖步骤 31（已完成）。
+  - **步骤 33**：作品存为模板（`/template/create`）
+  - **步骤 34**：Cocos 预览与测试发布（`/game/publish`、`/game/queryStatus`）
+  - **步骤 35**：清档后重开 + 正式发布交接（`/player/resetAll`）
+  - **步骤 36–39**：全量对账、迁移演练、回滚演练、切换上线
+- 文档待补：步骤 01–12 与 18–21 在清单中仍为 `[ ]`，但进度记录已覆盖其产出，应补勾选以保持一致（非本轮范围）。
+
+### 2026-12-18 31. 完成步骤 31 的版本备份、改名、删除与查询
+
+- 对应实施步骤：31（依赖 13、15、16、21、23、25、26、27；后续 32、33）
+- 范围：`GET /version/queryList`、`POST /version/backup`、`POST /version/rename`、`DELETE /version/delete`。**恢复（`POST /version/recover`）与 `load_version` 广播属步骤 32，本步未实现**
+- 快照方案（三项决策已确认）：
+  - 持久化模型 = 元数据表 `editor_versions` + 单份 JSON 快照（`snapshot` 存整个作品内容）
+  - `type=2` 历史版本在每次「恢复」前自动存当前状态（写入由步骤 32 触发）
+  - 快照**不含**作品基础信息（`editor_games`）、团队成员与编辑占用，恢复时不改动它们
+- 数据库迁移：
+  - 新增 `server/migrations/0011_step31_versions.sql`：`editor_versions`（`id`、`game_external_id`、`` `version` ``、`name`、`version_type`、`snapshot LONGTEXT`、`created_at`/`updated_at`），唯一键 `(game_external_id, version)`，索引 `(game_external_id, version_type, created_at)`
+  - 已应用到本地 MySQL（`avg_editor`），重复执行幂等；迁移前库内无版本表与存量样本
+- 新增文件：
+  - `server/internal/storage/version.go`：`VersionTypeBackup=1`、`VersionTypeHistory=2`、`VersionBackupLimit=10`、`VersionTimeLayout`、`VersionInfo` 与 `GameSnapshot` 及 11 个分段结构体（对应 11 张业务表）
+  - `server/internal/storage/memory/version.go`：`ListVersions`（按时间倒序）、`CreateVersion`（含上限校验）、`RenameVersion`（仅 type=1）、`DeleteVersion`（`versionType>0` 时校验类型）、`buildSnapshot`（按固定类型顺序导出 11 类数据）
+  - `server/internal/storage/mysql/version.go`：`ListVersions`（`ORDER BY created_at DESC, id DESC`）、`CreateVersion`（事务内 `COUNT(*)` 校验上限 → `buildSnapshotTx` 的 11 个查询 → `json.Marshal` → INSERT → 提交）、`RenameVersion`/`DeleteVersion`（SQL 追加 `version_type = 1` / `version_type = ?`）
+  - `server/internal/httpapi/version_handlers.go`：4 个 handler
+- 接口契约（对齐前端源码）：
+  - `GET /version/queryList?gameId=` 返回全部版本，前端按 `type` 自行拆分手工备份/历史两个 tab
+  - `POST /version/backup` body `{gameId, name}`，返回新版本号字符串
+  - `POST /version/rename` body `{gameId, name, version}`
+  - `DELETE /version/delete?gameId=&version=&type=`（删除走 query，`type` 可空表示不限制类型）
+- 上线接线：
+  - `server.go` 注册 4 条路由，新增业务码 `messageVersionLimit = 2005`（前端文案未占用）；`mapStoreError` 增加 `ErrVersionLimitReached` 分支
+  - `storage/store.go` 新增 `ErrVersionLimitReached` 与 4 个接口方法；`memory/store.go` 新增 `versions` 字段
+- 测试补充：
+  - `server/internal/storage/memory/version_test.go`：快照覆盖树/正文/文档/变量/数组/素材/Spine/商品，并隐含验证不含作品基础信息；上限校验（第 11 条报错，历史版本不受限）
+  - `server/internal/httpapi/version_test.go`：backup→queryList→rename→delete 生命周期、10 条上限返回 2005、缺 `gameId` 返回 400
+- 验证结果：
+  - `gofmt -l internal/` 对新增文件无输出；`go vet ./...`、`go build ./...` 通过；`go test ./...` 与 `go test -race ./...` 全部通过
+  - 真实库冒烟（本地 `avg_editor` + 真实服务 18099）：backup→queryList→rename→delete 全链路成功；快照 11 段均有数据；第 11 条手工备份返回 `message:2005` 且库内计数保持 10；冒烟数据已清理
+  - **未做**：步骤 31 验收项「并发备份不产生半份可见快照」由单事务保证，未做并发压测；`type=2` 历史版本的写入入口需步骤 32 恢复流程触发
+- 本次未覆盖、留待后续：
+  - `POST /version/recover`（原子恢复：快照校验、单事务/指针切换）与 `load_version` 广播属步骤 32
+  - `type=2`「历史版本」当前无产生入口，待步骤 32 恢复前自动存档接入后才会出现
+
+### 2026-12-17 30a. 完成步骤 30a 的 /ws 通道、最小 STOMP 与 action 广播
+
+- 对应实施步骤：30（拆分后的 30a；30b 见 30 前置说明节）
+- 范围：SockJS 传输 + 最小 STOMP 帧处理 + `action` 主题广播。`story`/`code`/`ui`/`resource`/`i18n` 广播与 30b 版本检测**不在本次范围**
+- 新增依赖：`github.com/igm/sockjs-go/v3 v3.0.3`、`github.com/gorilla/websocket v1.4.2`（`go mod tidy` 后由 indirect 转为直接依赖）
+- 新增包 `server/internal/realtime`（只依赖标准库，便于单测）：
+  - `hub.go`：`Hub` 进程内连接注册表 + `Client` 订阅表（目的地 → 订阅 ID）；`Publish(destination, payload, allowed)` 按目的地与身份白名单分发；`PublishMessage(gameID, actor, topic, subTopic, data, allowed)` 封装前端外壳 `Envelope{userId, topic, subTopic, data}`；`Destination(gameID)` = `/topic/edits/{gameID}`
+  - `stomp.go`：`DecodeFrame` 解析帧头与消息体，心跳（孤立换行）与空帧返回 `ok=false`；`ConnectedFrame` 固定回 `version:1.2` + `heart-beat:0,0`；`MessageFrame` 携带 `destination`/`message-id`/`subscription`/`content-type`/`content-length`
+- HTTP 层新增 `server/internal/httpapi/ws.go`：
+  - `mountWebSocket` 在 `Handler()` 内把 `/ws` 与 `/ws/` 挂到 `sockjs.NewHandler("/ws", opts, ...)`（`Websocket=true`、`RawWebsocket=false`）
+  - `serveStompSession` 从连接 URL 的 `userId` query 取身份（前端不设置 `connectHeaders`），注册会话后按帧分派 `CONNECT`/`STOMP`、`SUBSCRIBE`、`UNSUBSCRIBE`、`DISCONNECT`；`DISCONNECT` 或 `Recv` 出错即结束会话并注销
+  - `publishTeamAction` 读取 `ListTeamLocks` 后按 `action` 主题广播；`teamAudience` 用 `ListTeamMembers`（含所有者）作为投递白名单，读取失败时退化为不过滤并记日志
+- 广播挂钩点（本次全部落在已有的占用链路上）：
+  - 自动加锁：`var/queryList`、`array/queryList`、`commodity/queryList` 加锁成功后广播
+  - `POST /team/unlock`：释放占用后广播
+  - `POST /team/quit`：退出后广播（存储层已释放占用）
+  - `POST /team/edit` 且 `authority = -1`：先补 `UnlockTeamTopic` 释放被移除成员的遗留占用再广播。**此前存储层只删成员、不释放占用**，此处补齐步骤 30 验收项「移除后原占用按规则释放」
+- 测试补充：
+  - `server/internal/realtime/hub_test.go`：按目的地路由、`allowed` 白名单过滤、按订阅 ID 退订、消息外壳字段（含 `subTopic` 为字符串 `"0"`）
+  - `server/internal/realtime/stomp_test.go`：`CONNECT` 解析、心跳忽略、消息体解析、握手帧不要求心跳、`MESSAGE` 路由与长度帧头
+  - `server/internal/httpapi/ws_test.go`：`/ws/info` 通告 websocket；用 `httptest.NewServer` 走真实 xhr 传输完成 `开帧 o → CONNECT → CONNECTED → SUBSCRIBE`，再由 `user-viewer` 触发自动加锁，断言连接收到 `action` 广播与持有人
+- 验证结果：
+  - `gofmt -l` 对新增文件无输出；`go vet ./...` 通过；`go build ./...` 通过；`go test -race ./...` 全部通过
+  - **未做**：双浏览器真机验收（需真实 MySQL + 浏览器）
+- 本次未覆盖、留待后续：
+  - `story`/`code`/`ui`/`resource`/`i18n` 与 `load_version` 的广播尚未接线
+  - 30b 版本号/冲突检测（读接口返回 version、写接口校验基线版本）未动
+  - 投递白名单只按「是否为作品成员」判定，未细分 authority；降权（仍保留成员身份）不触发重广播
+  - 连接断开未在服务端主动释放占用，现约定仍以 `beforeunload` 调 `/team/unlock` 为主（SockJS 轮询有 5s `DisconnectDelay`，服务端自动释放会误伤短暂断网，故未实现）
+
+### 2026-12-17 30. 步骤 30 前置说明与实施建议（尚未实施）
+
+- 对应实施步骤：30
+- 状态：**仅完成前置调研与依赖确认，本节不包含实现代码**
+
+#### 已确定的前端契约（来自本仓库源码）
+
+| 项 | 值 | 出处 |
+| --- | --- | --- |
+| 连接入口 | `new SockJS(\`${baseUrl}/ws?userId=${u_id}&token=${TOKEN}\`)` | `src/common/stompService.ts:39` |
+| 身份来源 | 只在 URL query；前端未设置 `connectHeaders`，STOMP 帧内无身份信息 | `src/common/stompService.ts:40-53` |
+| 订阅通道 | 只有一条：`/topic/edits/{gameId}` | `src/common/variable.ts:12`、`src/common/stompService.ts:72` |
+| 消息外壳 | `{ userId, topic, subTopic, data }`，`data` 为字符串 | `src/app/components/editorContent/left/TabsTree.tsx:268-313` |
+| 重连 | `reconnectDelay: 1000`，`onConnect` 重放待订阅队列 | `src/common/stompService.ts:42-46` |
+
+topic 消费规则：
+
+| topic | 触发判定 | data 用法 |
+| --- | --- | --- |
+| `action` | 只看 topic | `JSON.parse` 成数组，按 `item.userId !== 自己` 逐项过滤 |
+| `load_version` | 只看 topic | 不读 data，弹确认框并硬编码 5 秒后 `location.reload()` |
+| `story` / `code` / `ui` | 需 `data.userId !== 自己`，且 `subTopic === '0'`（字符串） | `JSON.parse` 后整棵树覆盖 |
+| `resource` | 需 `data.userId !== 自己`，且 `flag === Number(subTopic)` | 原样透传给 `setListFn` |
+| `i18n` | 需 `data.userId !== 自己`，且 `data !== ''` | `JSON.parse` 后整表覆盖 |
+
+由此得出的硬性实现要求：
+
+1. `action` 的数组元素必须带 `userId` 字段。前端两处（`TabsTree.tsx:279`、`src/app/page.tsx:65`）都按 `item.userId` 过滤，而类型声明 `src/lib/features/action/actionSlice.ts:3-9` 写的是 `urserId`（拼写错误，类型与运行时不一致）。服务端 `TeamLock` 的 `json:"userId"` 恰好正确，需用测试固定住。
+2. `story`/`code`/`ui` 的 `subTopic` 必须发字符串 `"0"`，发数字会走不进分支。
+3. 不能依赖客户端 DISCONNECT 做清理：`stompService.unsubscribe` 只删本地记录、不发 STOMP 帧，`beforeunload` 只调 `unlockTeamApi()`。因此「浏览器失联后如何释放」只能由服务端靠连接 EOF/写失败判定。
+
+#### 依赖方案（已确认并落地）
+
+采用 `github.com/igm/sockjs-go/v3/sockjs` 承载 SockJS 传输层 + 手写最小 STOMP 帧处理。
+
+- 已执行 `go get github.com/igm/sockjs-go/v3/sockjs`，新增 `github.com/igm/sockjs-go/v3 v3.0.3` 与 `github.com/gorilla/websocket v1.4.2`；本机需 `GOPROXY=https://goproxy.cn,direct` 才能拉取。
+- `sockjs.NewHandler(prefix, opts, handler)` 内层仍是 `http.ResponseWriter + *http.Request`，body 为 SockJS 数据帧原文，因此工作量集中在 STOMP 帧解析而非传输层。
+- STOMP 建议直接回 `version:1.2` + `heart-beat:0,0`，协商为双方都不要求心跳，避开半开连接判定。
+
+#### 待确认（无法从本仓库证实，属推测）
+
+- 广播点清单由「主题 + 消费端」反推：`story` ← `/story/*` 与 `/edit/replaceAll`；`code` ← `/code/*`；`ui` ← `/ui/*`；`resource` ← `/resource/*` 与 `/file/upload2`；`i18n` ← `/i18n/edit`；`action` ← 3 个 `/queryList`、`/team/unlock`、`/team/edit`(-1)、`/team/quit`。
+- `resource` 的 `subTopic` 取值集合（已知等于素材页签 value，从 2 起）。
+- 旧端 STOMP 版本与心跳。
+- **风险**：实施步骤 30 要求以旧端实测为准（录制打开前后的 action 列表与请求顺序），当前没有可用旧端环境；若继续实施，等于以推测落地，验收记录中需标注「未与旧端比对」。
+
+#### 实施范围建议
+
+- 建议拆成 **30a（WS 通道 + 广播 + 双浏览器占用验收）** 与 **30b（版本/冲突检测）**。
+- 30b 需要给读接口返回 version、写接口校验基线版本，涉及 3 个树读接口、文案读接口及其全部写接口，且会影响步骤 31 的快照设计，**在版本号协议确认前不动**。
+- 30a 建议从 `action` 主题单点打通（步骤 29 的占用已落地，闭环最短），再补 `story`/`code`/`ui`/`resource`/`i18n`。
 
 ### 2026-12-17 28. 完成步骤 28 的成员列表、搜索、添加、改权与退出
 

@@ -137,6 +137,14 @@ func (s *Server) handleTeamEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.Authority == -1 {
+		// 步骤30：成员离场后同步释放其遗留占用，避免锁列表残留已移除成员。
+		if err := s.store.UnlockTeamTopic(r.Context(), req.GameID, "", req.UserID); mapStoreError(w, err, s.logger) {
+			return
+		}
+		s.publishTeamAction(r.Context(), req.GameID, currentUserID(r))
+	}
+
 	writeSuccess(w, true)
 }
 
@@ -163,6 +171,7 @@ func (s *Server) handleTeamQuit(w http.ResponseWriter, r *http.Request) {
 	if err := s.store.QuitTeam(r.Context(), req.GameID, userID); mapStoreError(w, err, s.logger) {
 		return
 	}
+	s.publishTeamAction(r.Context(), req.GameID, userID) // 步骤30：退出后广播最新锁列表
 
 	writeSuccess(w, true)
 }

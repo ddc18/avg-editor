@@ -29,6 +29,7 @@ type Store struct {
 	lookup      map[string]SeedResourceInfo                // 按资源 ID 或 spineId 索引的资源详情
 	spines      map[string]storage.SpineBundle             // 按 Spine 组 ID 索引的组装结果
 	commodities map[string][]storage.Commodity             // 按作品索引的商品样本
+	versions    map[string][]memoryVersion                 // 按作品索引的版本备份与历史版本
 	nextNodeID  uint64                                     // 复用的内存 ID 游标，供节点和 Spine 测试生成唯一 ID
 }
 
@@ -101,6 +102,7 @@ func NewStore(seed Seed) *Store {
 		lookup:      seed.Lookup,
 		spines:      seed.Spines,
 		commodities: seed.Commodities,
+		versions:    make(map[string][]memoryVersion),
 		nextNodeID:  2000,
 	}
 
