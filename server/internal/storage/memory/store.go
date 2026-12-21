@@ -30,6 +30,7 @@ type Store struct {
 	spines      map[string]storage.SpineBundle             // 按 Spine 组 ID 索引的组装结果
 	commodities map[string][]storage.Commodity             // 按作品索引的商品样本
 	versions    map[string][]memoryVersion                 // 按作品索引的版本备份与历史版本
+	templates   map[string]memoryTemplate                  // 按模板 ID 索引的模板快照
 	nextNodeID  uint64                                     // 复用的内存 ID 游标，供节点和 Spine 测试生成唯一 ID
 }
 
@@ -103,6 +104,7 @@ func NewStore(seed Seed) *Store {
 		spines:      seed.Spines,
 		commodities: seed.Commodities,
 		versions:    make(map[string][]memoryVersion),
+		templates:   make(map[string]memoryTemplate),
 		nextNodeID:  2000,
 	}
 

@@ -5,15 +5,45 @@
 ## 当前状态
 
 - 当前目标：在已完成 M3 素材链路和 M4 全量玩法数据链路基础上，推进 M6（版本/模板/发布）与 M7（迁移/回滚/切换）；**步骤 30 共享/实时协调整体后置到最后处理**。
-- 当前阶段：已完成步骤 13–29、步骤 30a、步骤 31 与步骤 32；函数写链路、UI 写链路、设置/多语言/常用组件写链路、剧情查找替换、普通文件签名直传、素材目录/多语言建组/改名/移动/删除、Spine 组装与回读、变量/数组/商品/防作弊条件查询写入链路，成员管理、编辑占用与解锁规则，`/ws` 实时通道与 `action` 广播，版本备份/改名/删除/查询链路，以及原子恢复版本链路均已接通。
+- 当前阶段：已完成步骤 13–29、步骤 30a、步骤 31、步骤 32 与步骤 33；函数写链路、UI 写链路、设置/多语言/常用组件写链路、剧情查找替换、普通文件签名直传、素材目录/多语言建组/改名/移动/删除、Spine 组装与回读、变量/数组/商品/防作弊条件查询写入链路，成员管理、编辑占用与解锁规则，`/ws` 实时通道与 `action` 广播，版本备份/改名/删除/查询/恢复链路，以及模板导出链路均已接通。
 - 步骤 30（共享/实时协作）处置：**置后到最后统一处理**。已落地的 30a（`/ws` 通道 + 最小 STOMP + `action` 广播）代码与测试保留，其余 30b（版本/冲突检测）、双浏览器真机验收、其余主题广播（`story`/`code`/`ui`/`resource`/`i18n`/`load_version`）均随步骤 30 一并后置，待 M6/M7 完成后再回头收尾。
 - 下一步（按依赖顺序推进 M6 → M7）：
-  - **步骤 33**：作品存为模板（`/template/create`）。依赖步骤 31（已完成）。
   - **步骤 34**：Cocos 预览与测试发布（`/game/publish`、`/game/queryStatus`）
   - **步骤 35**：清档后重开 + 正式发布交接（`/player/resetAll`）
   - **步骤 36–39**：全量对账、迁移演练、回滚演练、切换上线
-- 遗留待办（步骤 30 收尾时统一接入）：`load_version` 广播（恢复接口已留 TODO）、`story`/`code`/`ui`/`resource`/`i18n` 主题广播、30b 版本/冲突检测与双浏览器真机验收。
+- 遗留待办（步骤 30 收尾时统一接入）：`load_version` 广播（恢复接口已留 TODO）、`story`/`code`/`ui`/`resource`/`i18n` 主题广播、30b 版本/冲突检测与双浏览器真机验收。另有步骤 33 的跨端模板消费联调待补（当前仅完成编辑器侧导出契约）。
 - 文档一致性：步骤 01–12 与 18–21 已按本文件登记的结果补勾选，并核对一致。其中步骤 02、03 走的是各自「旧端暂不可用」的降级路径（本地种子 + 前端源码固定契约），已在 `go-server-implementation-steps.md` 对应步骤的**进展**中标注，旧端比对项待有可用环境时补录。
+
+### 2026-12-21 33. 完成步骤 33 的作品存模板
+
+- 对应实施步骤：33（依赖 31；后续 36）
+- 范围：`POST /template/create`
+- 契约判断：
+  - **已完成**：编辑器侧导出契约。前端请求体为 `{gameId, name}`，成功后只消费返回的模板 ID 并在弹窗中展示
+  - **暂缺证据**：仓库内没有“现有模板消费端”的可运行样本，也没有旧模板 ID 格式的直接证据，因此本步不把“跨端可消费”写成已验证结论
+- 方案落地：
+  - 复用步骤 31 的快照覆盖范围，把当前作品内容导出为单份 JSON 快照，避免“版本备份”和“模板导出”内容域不一致
+  - 新增表 `editor_templates` 持久化模板 ID、来源作品 ID、名称与快照；当前资源引用方式保持与快照一致，不额外改写资源 URL 或资源 ID
+  - 模板 ID 先采用稳定的数字字符串（`UnixNano`），满足编辑器“展示模板 ID”的现有契约，并避免在缺少旧样本时引入带前缀等额外假设
+- 数据库迁移：
+  - 新增 `server/migrations/0012_step33_templates.sql`：`editor_templates`（`id`、`template_id`、`source_game_external_id`、`name`、`snapshot LONGTEXT`、`created_at`/`updated_at`），唯一键 `template_id`，索引 `(source_game_external_id, created_at)`
+- 代码产出：
+  - `server/internal/storage/template.go`：新增 `TemplateIDMaxLength` 与 `NewTemplateID()`
+  - `server/internal/storage/store.go`：`BootstrapStore` 新增 `CreateTemplate(ctx, gameID, name) (string, error)`
+  - `server/internal/storage/memory/store.go`：新增 `templates` 内存索引
+  - `server/internal/storage/memory/template.go`：实现 `CreateTemplate`，复用 `buildSnapshot` 导出模板快照
+  - `server/internal/storage/mysql/template.go`：实现 `CreateTemplate`，事务内复用 `buildSnapshotTx` 导出并写入 `editor_templates`
+  - `server/internal/httpapi/template_handlers.go`：新增 `templateCreateRequest` 与 `handleTemplateCreate`
+  - `server/internal/httpapi/server.go`：注册路由 `POST /template/create`
+- 测试补充：
+  - `server/internal/storage/memory/template_test.go`：验证创建模板后返回非空模板 ID，且快照覆盖树、正文、作品级文档、素材与商品
+  - `server/internal/httpapi/template_test.go`：验证接口成功返回模板 ID、缺少 `name` 时返回 400
+- 验证结果：
+  - `gofmt`、`go build ./...`、`go test ./...` 通过；`go test -race -run Template ./internal/httpapi/... ./internal/storage/...` 通过
+- 本次未覆盖、留待后续：
+  - 真实 MySQL 冒烟（插入 `editor_templates` 后核对快照内容）
+  - 现有模板消费端联调：用返回的模板 ID 打开或创建作品，并验证资源引用可解析
+  - 旧模板 ID 格式与资源引用方式的取证，待拿到旧样本后补录
 
 ### 2026-12-18 32. 完成步骤 32 的原子恢复版本
 

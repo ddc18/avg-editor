@@ -325,4 +325,5 @@ type BootstrapStore interface {
 	RenameVersion(ctx context.Context, gameID string, version string, name string) error
 	DeleteVersion(ctx context.Context, gameID string, version string, versionType int) error
 	RecoverVersion(ctx context.Context, gameID string, version string) error
+	CreateTemplate(ctx context.Context, gameID string, name string) (string, error)
 }

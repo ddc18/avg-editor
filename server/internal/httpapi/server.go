@@ -159,6 +159,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /version/rename", s.handleVersionRename)
 	mux.HandleFunc("DELETE /version/delete", s.handleVersionDelete)
 	mux.HandleFunc("POST /version/recover", s.handleVersionRecover)
+	mux.HandleFunc("POST /template/create", s.handleTemplateCreate)
 
 	s.mountWebSocket(mux) // 步骤30：挂载 /ws 的 SockJS 实时通道
 
