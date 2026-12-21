@@ -5,15 +5,43 @@
 ## 当前状态
 
 - 当前目标：在已完成 M3 素材链路和 M4 全量玩法数据链路基础上，推进 M6（版本/模板/发布）与 M7（迁移/回滚/切换）；**步骤 30 共享/实时协调整体后置到最后处理**。
-- 当前阶段：已完成步骤 13–29、步骤 30a 与步骤 31；函数写链路、UI 写链路、设置/多语言/常用组件写链路、剧情查找替换、普通文件签名直传、素材目录/多语言建组/改名/移动/删除、Spine 组装与回读、变量/数组/商品/防作弊条件查询写入链路，成员管理、编辑占用与解锁规则，`/ws` 实时通道与 `action` 广播，以及版本备份/改名/删除/查询链路均已接通。
+- 当前阶段：已完成步骤 13–29、步骤 30a、步骤 31 与步骤 32；函数写链路、UI 写链路、设置/多语言/常用组件写链路、剧情查找替换、普通文件签名直传、素材目录/多语言建组/改名/移动/删除、Spine 组装与回读、变量/数组/商品/防作弊条件查询写入链路，成员管理、编辑占用与解锁规则，`/ws` 实时通道与 `action` 广播，版本备份/改名/删除/查询链路，以及原子恢复版本链路均已接通。
 - 步骤 30（共享/实时协作）处置：**置后到最后统一处理**。已落地的 30a（`/ws` 通道 + 最小 STOMP + `action` 广播）代码与测试保留，其余 30b（版本/冲突检测）、双浏览器真机验收、其余主题广播（`story`/`code`/`ui`/`resource`/`i18n`/`load_version`）均随步骤 30 一并后置，待 M6/M7 完成后再回头收尾。
 - 下一步（按依赖顺序推进 M6 → M7）：
-  - **步骤 32**：原子恢复版本 + `load_version` 广播。**已定方案 A**：先实现恢复逻辑（快照校验、单事务切换版本指针、HTTP 返回成功），`load_version` 广播因步骤 30 后置而暂不发送，在恢复接口处理链路上留明确 TODO 标记，待步骤 30 收尾统一接入。依赖步骤 31（已完成）。
-  - **步骤 33**：作品存为模板（`/template/create`）
+  - **步骤 33**：作品存为模板（`/template/create`）。依赖步骤 31（已完成）。
   - **步骤 34**：Cocos 预览与测试发布（`/game/publish`、`/game/queryStatus`）
   - **步骤 35**：清档后重开 + 正式发布交接（`/player/resetAll`）
   - **步骤 36–39**：全量对账、迁移演练、回滚演练、切换上线
-- 文档待补：步骤 01–12 与 18–21 在清单中仍为 `[ ]`，但进度记录已覆盖其产出，应补勾选以保持一致（非本轮范围）。
+- 遗留待办（步骤 30 收尾时统一接入）：`load_version` 广播（恢复接口已留 TODO）、`story`/`code`/`ui`/`resource`/`i18n` 主题广播、30b 版本/冲突检测与双浏览器真机验收。
+- 文档一致性：步骤 01–12 与 18–21 已按本文件登记的结果补勾选，并核对一致。其中步骤 02、03 走的是各自「旧端暂不可用」的降级路径（本地种子 + 前端源码固定契约），已在 `go-server-implementation-steps.md` 对应步骤的**进展**中标注，旧端比对项待有可用环境时补录。
+
+### 2026-12-18 32. 完成步骤 32 的原子恢复版本
+
+- 对应实施步骤：32（依赖 30、31；后续 36）
+- 范围：`POST /version/recover`。**按方案 A**：本步只实现恢复主体（快照完整性校验、单事务切换、提交后返回成功），`load_version` 广播**暂不发送**
+- 恢复语义（本次实现）：
+  - 校验快照完整性 → 校验失败整体放弃、不留任何副作用
+  - 恢复前自动把当前状态存为 `type=2` 历史版本，名称固定 `恢复前存档`（新增常量 `storage.VersionHistoryRecoverName`），**补齐步骤 31 遗留的「`type=2` 历史版本无写入入口」问题**
+  - 在单一事务内整体覆盖快照的 11 类内容（先 DELETE 后 INSERT）
+  - 提交成功后返回；`load_version` 广播在存储层与 handler 两处留 TODO 指向步骤 30
+- 新增业务码：`messageVersionNotFound = 2006`（版本不存在）、`messageSnapshotInvalid = 2007`（快照残缺）。**前端 `zh-CN.js` 尚未补 2006/2007 文案**（待确认）
+- 数据库：无需新增迁移，复用 0011 的 `editor_versions` 表
+- 代码产出：
+  - `server/internal/storage/store.go`：新增 `ErrVersionNotFound`、`ErrSnapshotInvalid` 错误；`BootstrapStore` 新增 `RecoverVersion(ctx, gameID, version) error`
+  - `server/internal/storage/version.go`：新增 `VersionHistoryRecoverName` 常量、`DecodeSnapshot`（解析 + 完整性校验）、`ValidateSnapshot`（逐段校验最小内容，供 memory/mysql 共用）
+  - `server/internal/storage/memory/version.go`：`RecoverVersion` + 辅助函数 `findVersion`/`archiveCurrentState`/`applySnapshot`/`dropGameResourceIndex`/`rebuildResources`/`buildVariableGroups`/`buildArrayGroups`/`buildCommodities`。恢复后节点正文 `gameId` 强制写为当前作品；变量/数组项若分组不在快照中则跳过，避免悬空写入
+  - `server/internal/storage/mysql/version.go`：`RecoverVersion` + `archiveCurrentStateTx` + `restoreSnapshotTx`，全部在同一个 `BeginTx` 事务内完成；`editor_commodities.type` 等保留字用反引号
+  - `server/internal/httpapi/version_handlers.go`：`versionRecoverRequest{gameId, version}` + `handleVersionRecover`
+  - `server/internal/httpapi/server.go`：新增业务码 2006/2007、注册路由 `POST /version/recover`、`mapStoreError` 增加 `ErrVersionNotFound`/`ErrSnapshotInvalid` 分支
+- 测试补充：
+  - `server/internal/storage/memory/version_test.go`：`TestRecoverVersionRestoresSnapshotAndArchivesCurrentState`（备份 T1→制造 T2→恢复→校验树/正文/变量/商品回到 T1，且恰有 1 条 `type=2` 名为 `恢复前存档`）、`TestRecoverVersionRejectsInvalidSnapshot`（残缺/非 JSON 均返回 `ErrSnapshotInvalid` 且无副作用与存档）、`TestRecoverVersionRejectsUnknownVersion`
+  - `server/internal/httpapi/version_test.go`：`TestVersionRecoverRestoresSnapshot`（backup→commodity/create→recover→商品数回滚、queryList 2 条含 1 条历史 `恢复前存档`）、`TestVersionRecoverRejectsUnknownVersion`（返回 2006）
+- 验证结果：
+  - `gofmt`、`go build ./...`、`go vet ./...` 通过；`go test ./...` 与 `go test -race -run Version ./...` 全部通过
+- 本次未覆盖、留待后续：
+  - `load_version` 广播（留 TODO，待步骤 30）
+  - 步骤 32 验收项的协作者项（另一浏览器 5 秒自动刷新、旧请求/重试的冲突识别）依赖步骤 30b，一并延后
+  - 前端 `zh-CN.js` 的 2006/2007 文案未补
 
 ### 2026-12-18 31. 完成步骤 31 的版本备份、改名、删除与查询
 

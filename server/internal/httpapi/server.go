@@ -17,6 +17,8 @@ const (
 	messageNotOwner          = 1006             // 前端已消费的“非作品所有者”业务码
 	messageCommodityInBundle = 2001             // 商品已被礼包引用的业务码
 	messageVersionLimit      = 2005             // 手工备份数量达上限的业务码
+	messageVersionNotFound   = 2006             // 待恢复版本不存在的业务码
+	messageSnapshotInvalid   = 2007             // 版本快照残缺、无法恢复的业务码
 	defaultUploadDir         = ".local/uploads" // 本地联调时保存直传文件的默认目录
 )
 
@@ -156,6 +158,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /version/backup", s.handleVersionBackup)
 	mux.HandleFunc("POST /version/rename", s.handleVersionRename)
 	mux.HandleFunc("DELETE /version/delete", s.handleVersionDelete)
+	mux.HandleFunc("POST /version/recover", s.handleVersionRecover)
 
 	s.mountWebSocket(mux) // 步骤30：挂载 /ws 的 SockJS 实时通道
 
@@ -225,6 +228,14 @@ func mapStoreError(w http.ResponseWriter, err error, logger *log.Logger) bool {
 	}
 	if errors.Is(err, storage.ErrVersionLimitReached) {
 		writeBusinessError(w, messageVersionLimit)
+		return true
+	}
+	if errors.Is(err, storage.ErrVersionNotFound) {
+		writeBusinessError(w, messageVersionNotFound)
+		return true
+	}
+	if errors.Is(err, storage.ErrSnapshotInvalid) {
+		writeBusinessError(w, messageSnapshotInvalid)
 		return true
 	}
 

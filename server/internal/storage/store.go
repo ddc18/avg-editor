@@ -12,6 +12,10 @@ var (
 	ErrCommodityReferenced = errors.New("commodity referenced by bundle")
 	// ErrVersionLimitReached 表示手工备份数量已达上限，需要先删除旧备份。
 	ErrVersionLimitReached = errors.New("version backup limit reached")
+	// ErrVersionNotFound 表示待恢复的版本号在该作品下不存在。
+	ErrVersionNotFound = errors.New("version not found")
+	// ErrSnapshotInvalid 表示版本快照无法解析或缺少必要内容，恢复应整体放弃。
+	ErrSnapshotInvalid = errors.New("version snapshot invalid")
 )
 
 const (
@@ -320,4 +324,5 @@ type BootstrapStore interface {
 	CreateVersion(ctx context.Context, gameID string, name string, versionType int) (string, error)
 	RenameVersion(ctx context.Context, gameID string, version string, name string) error
 	DeleteVersion(ctx context.Context, gameID string, version string, versionType int) error
+	RecoverVersion(ctx context.Context, gameID string, version string) error
 }

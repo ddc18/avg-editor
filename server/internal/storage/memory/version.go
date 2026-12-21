@@ -137,6 +137,340 @@ func (s *Store) countBackups(gameID string) int {
 	return count
 }
 
+// RecoverVersion 按目标版本的快照恢复作品内容。
+// 处理顺序：定位版本 → 校验快照完整性 → 恢复前把当前状态存为历史版本 → 整体回写内存结构。
+func (s *Store) RecoverVersion(ctx context.Context, gameID string, version string) error {
+	if _, err := s.GetGameInfo(ctx, gameID); err != nil {
+		return err
+	}
+
+	record, ok := s.findVersion(gameID, strings.TrimSpace(version)) // 目标版本记录
+	if !ok {
+		return storage.ErrVersionNotFound
+	}
+
+	snapshot, err := storage.DecodeSnapshot(record.Snapshot) // 先校验快照完整性，失败时不产生任何副作用
+	if err != nil {
+		return err
+	}
+
+	if err := s.archiveCurrentState(gameID); err != nil { // 恢复前自动存档当前状态
+		return err
+	}
+
+	s.applySnapshot(gameID, snapshot)
+
+	// TODO（步骤 30）：恢复成功后向协作者广播 load_version，通知其余编辑器刷新。
+	return nil
+}
+
+// findVersion 返回作品下指定版本号的记录。
+func (s *Store) findVersion(gameID string, version string) (memoryVersion, bool) {
+	for _, record := range s.versions[gameID] {
+		if record.Version == version {
+			return record, true
+		}
+	}
+
+	return memoryVersion{}, false
+}
+
+// archiveCurrentState 把当前作品内容存为一条历史版本（type=2）。
+func (s *Store) archiveCurrentState(gameID string) error {
+	payload, err := json.Marshal(s.buildSnapshot(gameID)) // 当前作品内容快照
+	if err != nil {
+		return err
+	}
+
+	if s.versions == nil {
+		s.versions = make(map[string][]memoryVersion)
+	}
+	s.versions[gameID] = append(s.versions[gameID], memoryVersion{
+		Version:   strconv.FormatInt(time.Now().UnixNano(), 10), // 版本号只作为前端列表 rowKey
+		Name:      storage.VersionHistoryRecoverName,            // 历史版本固定名称
+		Type:      storage.VersionTypeHistory,                   // 恢复前自动存档
+		Snapshot:  string(payload),
+		CreatedAt: time.Now(),
+	})
+
+	return nil
+}
+
+// applySnapshot 用快照整体覆盖作品内容：先清空该作品的旧数据，再按快照回写各内存结构。
+func (s *Store) applySnapshot(gameID string, snapshot storage.GameSnapshot) {
+	if s.trees == nil {
+		s.trees = make(map[string]map[string]string)
+	}
+	if s.contents == nil {
+		s.contents = make(map[string]SeedContent)
+	}
+	if s.documents == nil {
+		s.documents = make(map[string]map[string]string)
+	}
+	if s.spines == nil {
+		s.spines = make(map[string]storage.SpineBundle)
+	}
+	if s.commodities == nil {
+		s.commodities = make(map[string][]storage.Commodity)
+	}
+
+	// 目录树：整表替换
+	trees := make(map[string]string, len(snapshot.TreeDocuments))
+	for _, row := range snapshot.TreeDocuments {
+		trees[row.TreeKind] = row.Data
+	}
+	s.trees[gameID] = trees
+
+	// 节点正文：先剔除本作品旧正文，再写入快照正文
+	for nodeID, content := range s.contents {
+		if content.GameID == gameID {
+			delete(s.contents, nodeID)
+		}
+	}
+	for _, row := range snapshot.NodeContents {
+		s.contents[row.NodeID] = SeedContent{
+			GameID:    gameID,          // 恢复后的正文仍归属当前作品
+			Kind:      row.ContentKind, // ui/code/story
+			Data:      row.Data,        // 原文
+			WordCount: row.WordCount,   // 剧情字数
+		}
+	}
+
+	// 作品级文档：整表替换
+	documents := make(map[string]string, len(snapshot.GameDocuments))
+	for _, row := range snapshot.GameDocuments {
+		documents[row.DocumentKind] = row.Data
+	}
+	s.documents[gameID] = documents
+
+	// 素材与索引：先清旧索引，再按快照重建目录、资源与 lookup
+	s.dropGameResourceIndex(gameID)
+	s.resources[gameID] = s.rebuildResources(snapshot)
+
+	// Spine：先清空本作品旧组装结果，再写入快照结果
+	for spineID, bundle := range s.spines {
+		if bundle.GameID == gameID {
+			delete(s.spines, spineID)
+		}
+	}
+	for _, row := range snapshot.Spines {
+		pics := []string{} // 图集资源 ID 列表
+		if err := json.Unmarshal([]byte(row.PicsJSON), &pics); err != nil {
+			pics = []string{}
+		}
+		s.spines[row.SpineID] = storage.SpineBundle{
+			ID:     row.SpineID,
+			GameID: gameID,
+			Cover:  row.CoverResourceID,
+			Atlas:  row.AtlasResourceID,
+			JSON:   row.JSONResourceID,
+			Pics:   pics,
+			Width:  row.Width,
+			Height: row.Height,
+		}
+	}
+
+	// 变量、数组与商品
+	s.variableMap[gameID] = buildVariableGroups(snapshot)
+	s.arrayMap[gameID] = buildArrayGroups(snapshot)
+	s.commodities[gameID] = buildCommodities(snapshot)
+}
+
+// dropGameResourceIndex 删除本作品素材在全局 lookup 中的旧索引。
+func (s *Store) dropGameResourceIndex(gameID string) {
+	for _, group := range s.resources[gameID] {
+		for _, item := range group.Children {
+			delete(s.lookup, item.ID)
+			if item.SpineID != "" {
+				delete(s.lookup, item.SpineID)
+			}
+		}
+	}
+}
+
+// rebuildResources 按快照重建素材目录与资源，并同步刷新全局 lookup。
+func (s *Store) rebuildResources(snapshot storage.GameSnapshot) []SeedResourceGroup {
+	if s.lookup == nil {
+		s.lookup = make(map[string]SeedResourceInfo)
+	}
+
+	groups := make([]SeedResourceGroup, 0, len(snapshot.ResourceCatalogs)) // 重建后的素材目录
+	indexByKey := make(map[string]int)                                     // 目录键 -> 下标
+	groupKey := func(resourceType int, catalogName string) string {        // 目录唯一键
+		return fmt.Sprintf("%d|%s", resourceType, catalogName)
+	}
+
+	catalogs := append([]storage.SnapshotResourceCatalog(nil), snapshot.ResourceCatalogs...)
+	sort.SliceStable(catalogs, func(i int, j int) bool { return catalogs[i].SortOrder < catalogs[j].SortOrder })
+	for _, catalog := range catalogs {
+		key := groupKey(catalog.ResourceType, catalog.CatalogName)
+		if _, ok := indexByKey[key]; ok {
+			continue
+		}
+		indexByKey[key] = len(groups)
+		groups = append(groups, SeedResourceGroup{Type: catalog.ResourceType, Label: catalog.CatalogName, Children: []SeedResourceInfo{}})
+	}
+
+	resources := append([]storage.SnapshotResource(nil), snapshot.Resources...)
+	sort.SliceStable(resources, func(i int, j int) bool {
+		if resources[i].ResourceType != resources[j].ResourceType {
+			return resources[i].ResourceType < resources[j].ResourceType
+		}
+		if resources[i].CatalogSortOrder != resources[j].CatalogSortOrder {
+			return resources[i].CatalogSortOrder < resources[j].CatalogSortOrder
+		}
+		return resources[i].ResourceSortOrder < resources[j].ResourceSortOrder
+	})
+	for _, row := range resources {
+		key := groupKey(row.ResourceType, row.CatalogName)
+		groupIndex, ok := indexByKey[key] // 快照未登记目录时按需补建
+		if !ok {
+			groupIndex = len(groups)
+			indexByKey[key] = groupIndex
+			groups = append(groups, SeedResourceGroup{Type: row.ResourceType, Label: row.CatalogName, Children: []SeedResourceInfo{}})
+		}
+
+		info := SeedResourceInfo{
+			ID:      row.ResourceID,
+			Name:    row.Name,
+			URL:     row.URL,
+			Size:    row.Size,
+			Time:    row.UploadedAt,
+			Width:   row.Width,
+			Height:  row.Height,
+			SpineID: row.SpineID,
+		}
+		groups[groupIndex].Children = append(groups[groupIndex].Children, info)
+		s.lookup[row.ResourceID] = info
+		if row.SpineID != "" {
+			s.lookup[row.SpineID] = info // 兼容按 spineId 查询资源详情
+		}
+	}
+
+	return groups
+}
+
+// buildVariableGroups 按快照重建变量分组与变量。
+func buildVariableGroups(snapshot storage.GameSnapshot) map[int][]storage.VariableGroup {
+	catalogs := append([]storage.SnapshotVariableCatalog(nil), snapshot.VariableCatalogs...)
+	sort.SliceStable(catalogs, func(i int, j int) bool {
+		if catalogs[i].VariableType != catalogs[j].VariableType {
+			return catalogs[i].VariableType < catalogs[j].VariableType
+		}
+		return catalogs[i].SortOrder < catalogs[j].SortOrder
+	})
+
+	byType := make(map[int][]storage.VariableGroup) // 类型 -> 分组列表
+	indexByCatalog := make(map[string]int)          // 分组 ID -> 组内下标
+	locationByCatalog := make(map[string]int)       // 分组 ID -> 变量类型
+	for _, catalog := range catalogs {
+		if _, ok := indexByCatalog[catalog.CatalogID]; ok {
+			continue
+		}
+		indexByCatalog[catalog.CatalogID] = len(byType[catalog.VariableType])
+		locationByCatalog[catalog.CatalogID] = catalog.VariableType
+		byType[catalog.VariableType] = append(byType[catalog.VariableType], storage.VariableGroup{
+			ID:       catalog.CatalogID,
+			Label:    catalog.Name,
+			Children: []storage.Variable{},
+		})
+	}
+
+	for _, row := range snapshot.Variables {
+		variableType, ok := locationByCatalog[row.CatalogID]
+		if !ok {
+			continue // 变量所属分组不在快照中时跳过，避免写入悬空变量
+		}
+		groupIndex := indexByCatalog[row.CatalogID]
+		byType[variableType][groupIndex].Children = append(byType[variableType][groupIndex].Children, storage.Variable{
+			CatalogID:   row.CatalogID,
+			ID:          row.VariableID,
+			Key:         row.VarKey,
+			NumberValue: row.NumberValue,
+			RandMax:     row.RandMax,
+			RandMin:     row.RandMin,
+			StringValue: row.StringValue,
+			Comment:     row.Comment,
+			ValueType:   row.ValueType,
+			Flag:        row.Flag,
+		})
+	}
+
+	return byType
+}
+
+// buildArrayGroups 按快照重建数组定义与数组项。
+func buildArrayGroups(snapshot storage.GameSnapshot) map[int][]storage.ArrayGroup {
+	arrays := append([]storage.SnapshotArray(nil), snapshot.Arrays...)
+	sort.SliceStable(arrays, func(i int, j int) bool {
+		if arrays[i].ArrayType != arrays[j].ArrayType {
+			return arrays[i].ArrayType < arrays[j].ArrayType
+		}
+		return arrays[i].SortOrder < arrays[j].SortOrder
+	})
+
+	byType := make(map[int][]storage.ArrayGroup) // 类型 -> 数组定义列表
+	indexByArray := make(map[string]int)         // 数组 ID -> 组内下标
+	locationByArray := make(map[string]int)      // 数组 ID -> 数组类型
+	for _, row := range arrays {
+		if _, ok := indexByArray[row.ArrayID]; ok {
+			continue
+		}
+		indexByArray[row.ArrayID] = len(byType[row.ArrayType])
+		locationByArray[row.ArrayID] = row.ArrayType
+		byType[row.ArrayType] = append(byType[row.ArrayType], storage.ArrayGroup{
+			ID:        row.ArrayID,
+			Label:     row.Name,
+			ValueType: row.ValueType,
+			MaxCount:  row.MaxCount,
+			Children:  []storage.ArrayItem{},
+		})
+	}
+
+	for _, row := range snapshot.ArrayItems {
+		arrayType, ok := locationByArray[row.ArrayID]
+		if !ok {
+			continue // 数组项所属数组不在快照中时跳过
+		}
+		groupIndex := indexByArray[row.ArrayID]
+		byType[arrayType][groupIndex].Children = append(byType[arrayType][groupIndex].Children, storage.ArrayItem{
+			CatalogID:   row.ArrayID,
+			ID:          row.ItemID,
+			NumberValue: row.NumberValue,
+			RandMax:     row.RandMax,
+			RandMin:     row.RandMin,
+			StringValue: row.StringValue,
+			Comment:     row.Comment,
+			ValueType:   row.ValueType,
+			Flag:        row.Flag,
+		})
+	}
+
+	return byType
+}
+
+// buildCommodities 按快照重建商品列表，保持快照中的顺序。
+func buildCommodities(snapshot storage.GameSnapshot) []storage.Commodity {
+	items := append([]storage.SnapshotCommodity(nil), snapshot.Commodities...)
+	sort.SliceStable(items, func(i int, j int) bool { return items[i].SortOrder < items[j].SortOrder })
+
+	result := make([]storage.Commodity, 0, len(items)) // 重建后的商品列表
+	for _, row := range items {
+		result = append(result, storage.Commodity{
+			ID:           row.ProductID,
+			Name:         row.Name,
+			ProductType:  row.ProductType,
+			Type:         row.Type,
+			PriceCoins:   row.PriceCoins,
+			PriceCoupons: row.PriceCoupons,
+			BuyNum:       row.BuyNum,
+			Effect:       row.EffectJSON,
+		})
+	}
+
+	return result
+}
+
 // buildSnapshot 导出作品当前的内容数据；顺序固定，便于比对快照内容。
 func (s *Store) buildSnapshot(gameID string) storage.GameSnapshot {
 	snapshot := storage.GameSnapshot{

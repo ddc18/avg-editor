@@ -20,6 +20,11 @@ type versionRenameRequest struct {
 	Version string `json:"version"` // 待改名的版本号
 }
 
+type versionRecoverRequest struct {
+	GameID  string `json:"gameId"`  // 当前作品 ID
+	Version string `json:"version"` // 待恢复的版本号
+}
+
 // / <summary>
 // / 返回作品的全部版本；前端按 type 自行拆分手工备份与历史版本。
 // / </summary>
@@ -138,5 +143,38 @@ func (s *Server) handleVersionDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	writeSuccess(w, true)
+}
+
+// / <summary>
+// / 原子恢复指定版本：先校验快照完整性，再单事务整体回写作品内容。
+// / 恢复成功后前端会自行 reload 页面读取最新数据。
+// / </summary>
+// / <param name="w">HTTP 响应写入器</param>
+// / <param name="r">当前请求对象</param>
+func (s *Server) handleVersionRecover(w http.ResponseWriter, r *http.Request) {
+	var req versionRecoverRequest // 请求体中的恢复参数
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid json body", http.StatusBadRequest)
+		return
+	}
+
+	req.GameID = strings.TrimSpace(req.GameID)
+	req.Version = strings.TrimSpace(req.Version)
+	if req.GameID == "" {
+		http.Error(w, "missing gameId", http.StatusBadRequest)
+		return
+	}
+	if req.Version == "" {
+		http.Error(w, "missing version", http.StatusBadRequest)
+		return
+	}
+
+	if err := s.store.RecoverVersion(r.Context(), req.GameID, req.Version); mapStoreError(w, err, s.logger) {
+		return
+	}
+
+	// TODO（步骤 30）：恢复成功后向协作者广播 load_version，通知其余编辑器刷新；
+	// 当前步骤 30 整体后置，广播暂不发送，发起页依赖前端自行 reload。
 	writeSuccess(w, true)
 }

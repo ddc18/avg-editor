@@ -118,3 +118,138 @@ func TestCreateVersionEnforcesBackupLimit(t *testing.T) {
 		t.Fatalf("create history version failed: %v", err)
 	}
 }
+
+// TestRecoverVersionRestoresSnapshotAndArchivesCurrentState 验证恢复回滚内容，并在恢复前自动存档当前状态。
+func TestRecoverVersionRestoresSnapshotAndArchivesCurrentState(t *testing.T) {
+	store := NewStore(Seed{
+		Games: map[string]storage.GameInfo{"1001": {ID: 1001}}, // 只准备一个作品
+		Trees: map[string]map[string]string{
+			"1001": {storage.TreeKindUI: `[{"id":"node-1"}]`}, // T1 的 UI 目录树
+		},
+		Contents: map[string]SeedContent{
+			"node-1": {GameID: "1001", Kind: storage.TreeKindUI, Data: `{"text":"hello"}`}, // T1 的节点正文
+		},
+		Documents: map[string]map[string]string{
+			"1001": {storage.DocumentKindSetting: `{"bgm":"a.mp3"}`}, // T1 的作品级文档
+		},
+		Variables: map[string]map[int][]storage.VariableGroup{
+			"1001": {storage.VariableTypeNormal: {
+				{ID: "var-catalog-1", Label: "default", Children: []storage.Variable{
+					{ID: "var-1", CatalogID: "var-catalog-1", Key: "hp", NumberValue: 3},
+				}},
+			}},
+		},
+		Arrays: map[string]map[int][]storage.ArrayGroup{
+			"1001": {1: {
+				{ID: "array-1", Label: "背包", ValueType: 1, MaxCount: 5, Children: []storage.ArrayItem{
+					{ID: "array-item-1", CatalogID: "array-1", NumberValue: 1},
+				}},
+			}},
+		},
+		Resources: map[string][]SeedResourceGroup{
+			"1001": {{Type: 1, Label: "default", Children: []SeedResourceInfo{
+				{ID: "res-1", Name: "bg.png", URL: "https://example.com/bg.png", Size: 12, Width: 8, Height: 6},
+			}}},
+		},
+		Commodities: map[string][]storage.Commodity{
+			"1001": {{ID: "goods-1", ProductType: 1, Type: 1, Name: "道具", Effect: "[]"}},
+		},
+	})
+	ctx := context.Background()
+
+	version, err := store.CreateVersion(ctx, "1001", "T1", storage.VersionTypeBackup) // 备份 T1
+	if err != nil {
+		t.Fatalf("create version failed: %v", err)
+	}
+
+	// 制造 T2：改动目录树、节点正文、变量数值，并新增一条商品
+	store.trees["1001"][storage.TreeKindUI] = `[{"id":"changed"}]`
+	store.contents["node-1"] = SeedContent{GameID: "1001", Kind: storage.TreeKindUI, Data: `{"text":"changed"}`}
+	store.variableMap["1001"][storage.VariableTypeNormal][0].Children[0].NumberValue = 99
+	store.commodities["1001"] = append(store.commodities["1001"], storage.Commodity{ID: "goods-temp", ProductType: 1, Type: 1, Name: "临时", Effect: "[]"})
+
+	if err := store.RecoverVersion(ctx, "1001", version); err != nil {
+		t.Fatalf("recover version failed: %v", err)
+	}
+
+	// 内容应回到 T1
+	if tree, _ := store.GetTreeDocument(ctx, "1001", storage.TreeKindUI); tree != `[{"id":"node-1"}]` {
+		t.Fatalf("unexpected restored tree: %s", tree)
+	}
+	if data, ok, _ := store.GetNodeContent(ctx, "node-1", storage.TreeKindUI); !ok || data != `{"text":"hello"}` {
+		t.Fatalf("unexpected restored node content: ok=%v data=%s", ok, data)
+	}
+	groups, _ := store.ListVariableGroups(ctx, "1001", storage.VariableTypeNormal)
+	if len(groups) != 1 || len(groups[0].Children) != 1 || groups[0].Children[0].NumberValue != 3 {
+		t.Fatalf("unexpected restored variables: %+v", groups)
+	}
+	commodities, _ := store.ListCommodities(ctx, "1001", 0)
+	if len(commodities) != 1 || commodities[0].ID != "goods-1" {
+		t.Fatalf("unexpected restored commodities: %+v", commodities)
+	}
+
+	// 恢复前应自动存一条历史版本，原手工备份保留，共两条
+	records := store.versions["1001"] // 恢复后的版本记录
+	if len(records) != 2 {
+		t.Fatalf("expected two version records after recover, got %d", len(records))
+	}
+	histories := 0 // 历史版本计数
+	for _, record := range records {
+		if record.Type != storage.VersionTypeHistory {
+			continue
+		}
+		histories++
+		if record.Name != storage.VersionHistoryRecoverName {
+			t.Fatalf("unexpected history name: %q", record.Name)
+		}
+	}
+	if histories != 1 {
+		t.Fatalf("expected one history record after recover, got %d", histories)
+	}
+}
+
+// TestRecoverVersionRejectsInvalidSnapshot 验证残缺快照被拒绝，且不产生任何副作用。
+func TestRecoverVersionRejectsInvalidSnapshot(t *testing.T) {
+	store := NewStore(Seed{
+		Games: map[string]storage.GameInfo{"1001": {ID: 1001}}, // 只准备一个作品
+		Trees: map[string]map[string]string{
+			"1001": {storage.TreeKindUI: `[{"id":"node-1"}]`}, // 当前目录树
+		},
+	})
+	ctx := context.Background()
+
+	version, err := store.CreateVersion(ctx, "1001", "T1", storage.VersionTypeBackup)
+	if err != nil {
+		t.Fatalf("create version failed: %v", err)
+	}
+
+	// 把快照改为缺少 treeKind 的残缺内容
+	store.versions["1001"][0].Snapshot = `{"treeDocuments":[{"data":"x"}]}`
+
+	if err := store.RecoverVersion(ctx, "1001", version); err != storage.ErrSnapshotInvalid {
+		t.Fatalf("expected ErrSnapshotInvalid, got %v", err)
+	}
+	if len(store.versions["1001"]) != 1 {
+		t.Fatalf("expected no history record on invalid snapshot, got %d", len(store.versions["1001"]))
+	}
+	if tree, _ := store.GetTreeDocument(ctx, "1001", storage.TreeKindUI); tree != `[{"id":"node-1"}]` {
+		t.Fatalf("expected original tree kept, got %s", tree)
+	}
+
+	// 无法解析的 JSON 同样视为残缺快照
+	store.versions["1001"][0].Snapshot = "not-json"
+	if err := store.RecoverVersion(ctx, "1001", version); err != storage.ErrSnapshotInvalid {
+		t.Fatalf("expected ErrSnapshotInvalid for malformed json, got %v", err)
+	}
+}
+
+// TestRecoverVersionRejectsUnknownVersion 验证恢复不存在的版本号时返回未找到。
+func TestRecoverVersionRejectsUnknownVersion(t *testing.T) {
+	store := NewStore(Seed{
+		Games: map[string]storage.GameInfo{"1001": {ID: 1001}}, // 只准备一个作品
+	})
+
+	if err := store.RecoverVersion(context.Background(), "1001", "missing"); err != storage.ErrVersionNotFound {
+		t.Fatalf("expected ErrVersionNotFound, got %v", err)
+	}
+}
