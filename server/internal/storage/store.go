@@ -328,4 +328,5 @@ type BootstrapStore interface {
 	CreateTemplate(ctx context.Context, gameID string, name string) (string, error)
 	PublishGame(ctx context.Context, gameID string, publishType int, enterID string) (PublishStatus, error)
 	GetPublishStatus(ctx context.Context, gameID string, publishType int) (PublishStatus, error)
+	ResetAllPlayers(ctx context.Context, gameID string, userID string) error
 }

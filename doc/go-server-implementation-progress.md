@@ -5,11 +5,10 @@
 ## 当前状态
 
 - 当前目标：在已完成 M3 素材链路和 M4 全量玩法数据链路基础上，推进 M6（版本/模板/发布）与 M7（迁移/回滚/切换）；**步骤 30 共享/实时协调整体后置到最后处理**。
-- 当前阶段：已完成步骤 13–29、步骤 30a、步骤 31、步骤 32 与步骤 33；函数写链路、UI 写链路、设置/多语言/常用组件写链路、剧情查找替换、普通文件签名直传、素材目录/多语言建组/改名/移动/删除、Spine 组装与回读、变量/数组/商品/防作弊条件查询写入链路，成员管理、编辑占用与解锁规则，`/ws` 实时通道与 `action` 广播，版本备份/改名/删除/查询/恢复链路，以及模板导出链路均已接通。步骤 34 的编辑器侧发布契约（`/game/publish`、`/game/queryStatus`）与状态持久化已落地，但真实 Cocos 产物与运行端联调尚未完成，因此步骤 34 仍保持进行中。
+- 当前阶段：已完成步骤 13–29、步骤 30a、步骤 31、步骤 32 与步骤 33；函数写链路、UI 写链路、设置/多语言/常用组件写链路、剧情查找替换、普通文件签名直传、素材目录/多语言建组/改名/移动/删除、Spine 组装与回读、变量/数组/商品/防作弊条件查询写入链路，成员管理、编辑占用与解锁规则，`/ws` 实时通道与 `action` 广播，版本备份/改名/删除/查询/恢复链路，以及模板导出链路均已接通。步骤 34 的编辑器侧发布契约（`/game/publish`、`/game/queryStatus`）与步骤 35 的编辑器侧清档契约（`/player/resetAll`）也已落地，但真实 Cocos 产物、运行端删档与创作者端联调尚未完成，因此步骤 34–35 仍保持进行中。
 - 步骤 30（共享/实时协作）处置：**置后到最后统一处理**。已落地的 30a（`/ws` 通道 + 最小 STOMP + `action` 广播）代码与测试保留，其余 30b（版本/冲突检测）、双浏览器真机验收、其余主题广播（`story`/`code`/`ui`/`resource`/`i18n`/`load_version`）均随步骤 30 一并后置，待 M6/M7 完成后再回头收尾。
 - 下一步（按依赖顺序推进 M6 → M7）：
-  - **步骤 34**：Cocos 预览与测试发布（`/game/publish`、`/game/queryStatus`）
-  - **步骤 35**：清档后重开 + 正式发布交接（`/player/resetAll`）
+  - **步骤 34–35 联调验收**：真实 Cocos 预览 / 测试发布 / 清档后重开 / 创作者端交接
   - **步骤 36–39**：全量对账、迁移演练、回滚演练、切换上线
 - 遗留待办（步骤 30 收尾时统一接入）：`load_version` 广播（恢复接口已留 TODO）、`story`/`code`/`ui`/`resource`/`i18n` 主题广播、30b 版本/冲突检测与双浏览器真机验收。另有步骤 33 的跨端模板消费联调待补（当前仅完成编辑器侧导出契约）。
 - 文档一致性：步骤 01–12 与 18–21 已按本文件登记的结果补勾选，并核对一致。其中步骤 02、03 走的是各自「旧端暂不可用」的降级路径（本地种子 + 前端源码固定契约），已在 `go-server-implementation-steps.md` 对应步骤的**进展**中标注，旧端比对项待有可用环境时补录。
@@ -51,6 +50,42 @@
   - 真实 Cocos 产物生成与加载、默认入口 / 指定 `enterId` 的实际可玩验证
   - 运行端对测试邀请码的消费、过期行为、失败时回退到旧有效产物
   - 大作品发布耗时、超时重试、两次发布逆序完成的最终生效版本校验
+
+### 2026-12-22 35. 推进步骤 35 的编辑器侧清档契约
+
+- 对应实施步骤：35（依赖 34；后续 36）
+- 当前结论：
+  - **已完成**：编辑器侧契约。`POST /player/resetAll` 已接通，请求成功后前端可继续发 `type=0` 预览；服务端会记录作品、用户和请求时间，便于后续与运行端清档日志对齐
+  - **暂缺证据**：仓库内没有真实玩家存档系统，也没有创作者端联调环境，因此本步不能宣称“运行端已清档”或“创作者端已完成交接”
+- 契约判断（按前端源码核对）：
+  - `POST /player/resetAll` 的请求体为 `{gameId}`
+  - 前端只依赖成功响应；成功后会立刻再发一次 `POST /game/publish` with `type=0`
+  - “正式发布交接”不走新增后端接口，而是前端直接跳转 `.../game-management/online-game/detail?id={gameId}&saveType=release`
+- 数据库迁移：
+  - 新增 `server/migrations/0014_step35_player_resets.sql`：`editor_player_reset_requests`（`game_external_id`、`requested_by_user_id`、`requested_at`），用于记录清档请求
+- 代码产出：
+  - `server/internal/storage/reset.go`：新增清档请求字段长度常量
+  - `server/internal/storage/store.go`：`BootstrapStore` 新增 `ResetAllPlayers(ctx, gameID, userID) error`
+  - `server/internal/storage/memory/store.go`：新增 `resets` 内存索引
+  - `server/internal/storage/memory/reset.go`：实现内存版清档请求记录
+  - `server/internal/storage/mysql/reset.go`：实现 MySQL 版清档请求落库
+  - `server/internal/httpapi/reset_handlers.go`：新增 `handlePlayerResetAll`
+  - `server/internal/httpapi/server.go`：注册路由 `POST /player/resetAll`
+- 测试补充：
+  - `server/internal/storage/memory/reset_test.go`：验证清档请求会在内存仓储留下记录
+  - `server/internal/httpapi/reset_test.go`：验证接口成功返回、缺少 `gameId` 时返回 400
+- 验证结果：
+  - `gofmt`、`go build ./...`、`go test ./...` 通过
+  - 本地 MySQL 冒烟：
+    - `POST /player/resetAll` with `gameId=1001`、header `userid=user-editor` 成功返回
+    - `editor_player_reset_requests` 可查到一条 `requested_by_user_id=user-editor` 的记录
+    - 紧接着 `POST /game/publish` with `type=0` 成功，说明“先清档，再预览”的编辑器链路可走通
+    - 冒烟数据已清理
+- 本次未覆盖、留待后续：
+  - resetAll 在运行端的真实作用范围：按玩家 / 按作品 / 按环境的实际删档边界
+  - 约定范围外的对照存档不受影响
+  - 清档后预览在运行端确实可玩
+  - 创作者端收到 `saveType=release` 后的实际行为与作品落点
 
 ### 2026-12-21 33. 完成步骤 33 的作品存模板
 

@@ -32,6 +32,7 @@ type Store struct {
 	versions    map[string][]memoryVersion                 // 按作品索引的版本备份与历史版本
 	templates   map[string]memoryTemplate                  // 按模板 ID 索引的模板快照
 	publishes   map[string]map[int]memoryPublish           // 按作品和发布类型索引的当前发布状态
+	resets      map[string][]memoryResetRequest            // 按作品索引的清档请求记录
 	nextNodeID  uint64                                     // 复用的内存 ID 游标，供节点和 Spine 测试生成唯一 ID
 }
 
@@ -107,6 +108,7 @@ func NewStore(seed Seed) *Store {
 		versions:    make(map[string][]memoryVersion),
 		templates:   make(map[string]memoryTemplate),
 		publishes:   make(map[string]map[int]memoryPublish),
+		resets:      make(map[string][]memoryResetRequest),
 		nextNodeID:  2000,
 	}
 
