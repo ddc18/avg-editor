@@ -326,4 +326,6 @@ type BootstrapStore interface {
 	DeleteVersion(ctx context.Context, gameID string, version string, versionType int) error
 	RecoverVersion(ctx context.Context, gameID string, version string) error
 	CreateTemplate(ctx context.Context, gameID string, name string) (string, error)
+	PublishGame(ctx context.Context, gameID string, publishType int, enterID string) (PublishStatus, error)
+	GetPublishStatus(ctx context.Context, gameID string, publishType int) (PublishStatus, error)
 }

@@ -5,7 +5,7 @@
 ## 当前状态
 
 - 当前目标：在已完成 M3 素材链路和 M4 全量玩法数据链路基础上，推进 M6（版本/模板/发布）与 M7（迁移/回滚/切换）；**步骤 30 共享/实时协调整体后置到最后处理**。
-- 当前阶段：已完成步骤 13–29、步骤 30a、步骤 31、步骤 32 与步骤 33；函数写链路、UI 写链路、设置/多语言/常用组件写链路、剧情查找替换、普通文件签名直传、素材目录/多语言建组/改名/移动/删除、Spine 组装与回读、变量/数组/商品/防作弊条件查询写入链路，成员管理、编辑占用与解锁规则，`/ws` 实时通道与 `action` 广播，版本备份/改名/删除/查询/恢复链路，以及模板导出链路均已接通。
+- 当前阶段：已完成步骤 13–29、步骤 30a、步骤 31、步骤 32 与步骤 33；函数写链路、UI 写链路、设置/多语言/常用组件写链路、剧情查找替换、普通文件签名直传、素材目录/多语言建组/改名/移动/删除、Spine 组装与回读、变量/数组/商品/防作弊条件查询写入链路，成员管理、编辑占用与解锁规则，`/ws` 实时通道与 `action` 广播，版本备份/改名/删除/查询/恢复链路，以及模板导出链路均已接通。步骤 34 的编辑器侧发布契约（`/game/publish`、`/game/queryStatus`）与状态持久化已落地，但真实 Cocos 产物与运行端联调尚未完成，因此步骤 34 仍保持进行中。
 - 步骤 30（共享/实时协作）处置：**置后到最后统一处理**。已落地的 30a（`/ws` 通道 + 最小 STOMP + `action` 广播）代码与测试保留，其余 30b（版本/冲突检测）、双浏览器真机验收、其余主题广播（`story`/`code`/`ui`/`resource`/`i18n`/`load_version`）均随步骤 30 一并后置，待 M6/M7 完成后再回头收尾。
 - 下一步（按依赖顺序推进 M6 → M7）：
   - **步骤 34**：Cocos 预览与测试发布（`/game/publish`、`/game/queryStatus`）
@@ -13,6 +13,44 @@
   - **步骤 36–39**：全量对账、迁移演练、回滚演练、切换上线
 - 遗留待办（步骤 30 收尾时统一接入）：`load_version` 广播（恢复接口已留 TODO）、`story`/`code`/`ui`/`resource`/`i18n` 主题广播、30b 版本/冲突检测与双浏览器真机验收。另有步骤 33 的跨端模板消费联调待补（当前仅完成编辑器侧导出契约）。
 - 文档一致性：步骤 01–12 与 18–21 已按本文件登记的结果补勾选，并核对一致。其中步骤 02、03 走的是各自「旧端暂不可用」的降级路径（本地种子 + 前端源码固定契约），已在 `go-server-implementation-steps.md` 对应步骤的**进展**中标注，旧端比对项待有可用环境时补录。
+
+### 2026-12-21 34. 推进步骤 34 的编辑器侧预览 / 测试发布契约
+
+- 对应实施步骤：34（依赖 13、15、16、21、25、26、27；后续 35）
+- 当前结论：
+  - **已完成**：编辑器侧契约与持久化状态。`POST /game/publish`、`GET /game/queryStatus` 已接通，前端弹窗和指定剧情预览所需的字段形状已对齐
+  - **暂缺证据**：仓库内没有旧样包、真实 Cocos 产物生成链路和运行端读取位置说明，因此本步不能宣称“Cocos 已验通”
+- 契约判断（按前端源码核对）：
+  - `POST /game/publish`
+    - `type=0`：剧情右键预览时会带 `enterId`，前端只关心成功壳子，随后直接打开 Cocos URL
+    - `type=1`：测试发布成功后，前端会把 `res.data` 当 JSON 文本再 `JSON.parse`，消费 `invitation` 与 `expiration`
+  - `GET /game/queryStatus?game_id=&type=1`
+    - 前端会把 `res.data` 当 JSON 文本再 `JSON.parse`
+    - 未发布时必须返回 `{"status":0}`；前端对 `status !== 0` 做严格比较来显示已有邀请码
+- 数据库迁移：
+  - 新增 `server/migrations/0013_step34_publish_statuses.sql`：`editor_game_publish_statuses`（`game_external_id`、`publish_type`、`status`、`enter_id`、`invitation`、`expiration_at`、`created_at`/`updated_at`），唯一键 `(game_external_id, publish_type)`
+- 代码产出：
+  - `server/internal/storage/publish.go`：新增 `PublishTypePreview=0`、`PublishTypeTest=1`、`PublishStatus{status, enterId, invitation, expiration}`、`MarshalPublishStatus`、`NewPublishInvitation`、`NewPublishExpirationTime`
+  - `server/internal/storage/store.go`：`BootstrapStore` 新增 `PublishGame`、`GetPublishStatus`
+  - `server/internal/storage/memory/store.go`：新增 `publishes` 内存索引
+  - `server/internal/storage/memory/publish.go`：实现预览 / 测试发布状态写入与查询；`type=0` 可记录指定剧情入口；`type=1` 生成邀请码并返回秒级 UTC 过期时间
+  - `server/internal/storage/mysql/publish.go`：实现 MySQL 状态写入与查询；`type=1` 的过期时间按秒级 UTC 统一格式化，避免“发布响应”和“状态查询”出现时间字符串漂移
+  - `server/internal/httpapi/publish_handlers.go`：新增 `handleGamePublish`、`handleGameQueryStatus`
+  - `server/internal/httpapi/server.go`：注册路由 `POST /game/publish`、`GET /game/queryStatus`
+- 测试补充：
+  - `server/internal/storage/memory/publish_test.go`：验证 `type=0` 记录 `enterId`、`type=1` 生成邀请码并可被查询读回
+  - `server/internal/httpapi/publish_test.go`：验证未发布前 `status=0`、测试发布后返回邀请码且 `queryStatus` 可读回、指定剧情预览提交成功
+- 验证结果：
+  - `gofmt`、`go build ./...`、`go test ./...` 通过；发布相关回归 `go test ./internal/httpapi ./internal/storage/memory` 通过
+  - 本地 MySQL 冒烟：
+    - `GET /game/queryStatus?game_id=1001&type=1` 初始返回 `{"status":0}`
+    - `POST /game/publish` with `type=1` 成功返回邀请码与有效期，重查 `queryStatus` 可读回相同的 `invitation` 与 `expiration`
+    - `POST /game/publish` with `type=0, enterId=story-1001` 成功，库内 `editor_game_publish_statuses` 记录到 `publish_type=0, enter_id=story-1001`
+    - 冒烟数据已清理
+- 本次未覆盖、留待后续：
+  - 真实 Cocos 产物生成与加载、默认入口 / 指定 `enterId` 的实际可玩验证
+  - 运行端对测试邀请码的消费、过期行为、失败时回退到旧有效产物
+  - 大作品发布耗时、超时重试、两次发布逆序完成的最终生效版本校验
 
 ### 2026-12-21 33. 完成步骤 33 的作品存模板
 
@@ -40,8 +78,8 @@
   - `server/internal/httpapi/template_test.go`：验证接口成功返回模板 ID、缺少 `name` 时返回 400
 - 验证结果：
   - `gofmt`、`go build ./...`、`go test ./...` 通过；`go test -race -run Template ./internal/httpapi/... ./internal/storage/...` 通过
+  - 本地 MySQL 冒烟：执行 `0012_step33_templates.sql` 后，`POST /template/create` 成功返回模板 ID；`editor_templates` 可查到同一条 `source_game_external_id=1001`、`name=冒烟模板-33` 的记录，且快照中的 `treeDocuments/nodeContents/gameDocuments/resources/commodities` 分段数量均大于 0；冒烟数据已保留在库中作为最近一次样本
 - 本次未覆盖、留待后续：
-  - 真实 MySQL 冒烟（插入 `editor_templates` 后核对快照内容）
   - 现有模板消费端联调：用返回的模板 ID 打开或创建作品，并验证资源引用可解析
   - 旧模板 ID 格式与资源引用方式的取证，待拿到旧样本后补录
 
@@ -68,6 +106,7 @@
   - `server/internal/httpapi/version_test.go`：`TestVersionRecoverRestoresSnapshot`（backup→commodity/create→recover→商品数回滚、queryList 2 条含 1 条历史 `恢复前存档`）、`TestVersionRecoverRejectsUnknownVersion`（返回 2006）
 - 验证结果：
   - `gofmt`、`go build ./...`、`go vet ./...` 通过；`go test ./...` 与 `go test -race -run Version ./...` 全部通过
+  - 本地 MySQL 冒烟：以作品 `1001` 执行 `backup(T1) -> commodity/create(T2) -> recover(T1)` 闭环，商品数从 `2 -> 3 -> 2`；`/version/queryList` 与 `editor_versions` 均显示 `1 条 type=1 手工备份 + 1 条 type=2 恢复前存档`；随后已删除两条版本记录，基线恢复为 `editor_versions=0`、`editor_commodities=2`
 - 本次未覆盖、留待后续：
   - `load_version` 广播（留 TODO，待步骤 30）
   - 步骤 32 验收项的协作者项（另一浏览器 5 秒自动刷新、旧请求/重试的冲突识别）依赖步骤 30b，一并延后

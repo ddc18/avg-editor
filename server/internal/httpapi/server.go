@@ -75,6 +75,8 @@ func resolveDefaultUploadDir() string {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /game/getInfo", s.handleGameGetInfo)
+	mux.HandleFunc("POST /game/publish", s.handleGamePublish)
+	mux.HandleFunc("GET /game/queryStatus", s.handleGameQueryStatus)
 	mux.HandleFunc("POST /team/login", s.handleTeamLogin)
 	mux.HandleFunc("GET /font/queryList", s.handleFontQueryList)
 	mux.HandleFunc("GET /team/action", s.handleTeamAction)

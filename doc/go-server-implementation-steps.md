@@ -323,6 +323,8 @@
 
 - [ ] **34　用 Cocos 验证指定剧情预览和测试发布**（依赖 13、15、16、21、25、26、27，后续 35）
 
+  **进展**　已完成编辑器侧契约与状态持久化。`POST /game/publish` 已支持 `type=0` 预览（可记录默认入口或指定 `enterId`）和 `type=1` 测试发布（返回 `invitation`、`expiration` JSON 文本）；`GET /game/queryStatus` 已按前端要求返回 JSON 文本，未发布时严格回 `{"status":0}`，测试发布后可读回相同的邀请码与有效期。当前仓库内仍缺旧样包、真实 Cocos 产物生成链路和运行端读取位置证据，因此本步暂不勾完成；后续需在外部运行环境补做“指定剧情可玩、邀请码可进入、资源与多语言可读、失败不影响旧有效产物”的真机验收。
+
   用旧样包核对产物目录、入口、资源引用和运行端读取位置。先实现 type=0，分别从默认入口和指定 enterId 打开。测试发布弹窗先查状态，核对未发布时数值 0 的分支，再发 type=1，回送 invitation、expiration，重开弹窗检查邀请信息。产物完整可读后切换有效发布指针。记录代表性大作品从请求到可玩的耗时，模拟同一请求超时重试及两次发布逆序完成，核对最终生效的版本和邀请。[状态查询](../src/app/components/modulePopup/ReleaseModal.tsx#L25) · [预览与测试链接](../src/app/components/head/Head.tsx#L87)
 
   本步接口 `POST /game/publish`、`GET /game/queryStatus`。
